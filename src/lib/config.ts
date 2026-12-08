@@ -63,6 +63,7 @@ export const ACCENTS: Record<Settings["accent"], { name: string; value: string; 
   amber: { name: "Amber", value: "#f0b45f", soft: "rgba(240,180,95,0.14)" },
   sky: { name: "Sky", value: "#4cc3f7", soft: "rgba(76,195,247,0.14)" },
   rose: { name: "Rose", value: "#fb7185", soft: "rgba(251,113,133,0.14)" },
+  orange: { name: "Orange", value: "#ea6a1a", soft: "rgba(234,106,26,0.14)" },
 };
 
 export const examplePrompts = [

@@ -1,4 +1,5 @@
 import type { Bridge, McpServerState, Project, Session, Settings, Skill, AgentEvent } from "@/types";
+import { version } from "../../package.json";
 
 /**
  * Browser-only demo bridge. It is used when the UI is opened outside Electron
@@ -176,6 +177,20 @@ export function seedDemoSession(title = "Fix metrics loading state") {
               { id: "t1", name: "read_file", status: "ok", args: { path: "src/hooks/useMetrics.ts" }, result: "Read 21 lines" },
               { id: "t2", name: "edit_file", status: "ok", args: { path: "src/hooks/useMetrics.ts" }, result: "Edited src/hooks/useMetrics.ts (1 replacement)", meta: { path: "src/hooks/useMetrics.ts" } },
               { id: "t3", name: "run_command", status: "ok", args: { command: "npm run build" }, result: "vite v5.4.11 building for production…\n✓ built in 1.24s\n[exit 0]" },
+              {
+                id: "t4",
+                name: "suggest_followups",
+                status: "ok",
+                args: {},
+                result: "Shown to the user as checkboxes.",
+                meta: {
+                  items: [
+                    "Add a test that fails if the empty state flashes again",
+                    "Show the same skeleton on the Reports page",
+                    "Cache the last metrics response for instant reloads",
+                  ],
+                },
+              },
             ],
           },
           { kind: "text", text: "Build passes. Loading now resolves after the first request, and failed requests still surface the retry control." },
@@ -204,6 +219,11 @@ const script: Array<[number, AgentEvent]> = [
   [1200, { type: "text", delta: "This preview runs outside Electron, so the agent is simulated. " }],
   [1600, { type: "text", delta: "In the desktop app the same interface streams a real model with file, search and shell tools.\n\nTry the **command palette** with Ctrl/⌘ K, the file tree on the right, or the settings dialog." }],
   [2100, { type: "todos", todos: [{ content: "Explore the demo workspace", status: "completed" }, { content: "Connect a provider in the desktop app", status: "pending" }] }],
+  [2200, { type: "tool", phase: "start", id: "d2", name: "suggest_followups", args: {} }],
+  [2300, {
+    type: "tool", phase: "end", id: "d2", name: "suggest_followups", ok: true, result: "Shown to the user as checkboxes.",
+    meta: { items: ["Open the settings dialog", "Try the cream theme", "Add a trusted folder"] },
+  }],
   [2500, { type: "done" }],
   [2600, { type: "finished" }],
 ];
@@ -235,12 +255,32 @@ const demoSkills: Skill[] = [
     lines: 26,
     enabled: false,
   },
+  ...(
+    [
+      ["find-bugs", "Find bugs, security issues and quality problems in the changes on the current branch.", 74],
+      ["pdf", "Read, create, merge, split and fill PDF files.", 296],
+      ["systematic-debugging", "Find the root cause of a bug or test failure before proposing a fix.", 296],
+      ["ui-ux-pro-max", "UI and UX design guidance: styles, palettes, font pairings and component patterns.", 659],
+    ] as const
+  ).map(([name, description, lines]): Skill => ({
+    id: `builtin:${name}`,
+    name,
+    description,
+    folder: name,
+    dir: `/demo/resources/skills/${name}`,
+    path: `/demo/resources/skills/${name}/SKILL.md`,
+    scope: "builtin",
+    source: "built-in",
+    files: [],
+    lines,
+    enabled: true,
+  })),
 ];
 
 const demoSkillList = () => demoSkills.map((skill) => ({ ...skill, files: [...skill.files] }));
 
 export const demoBridge: Bridge = {
-  info: async () => ({ version: "1.0.0", platform: "win32", dataPath: "—", home: "/demo" }),
+  info: async () => ({ version, platform: "win32", dataPath: "—", home: "/demo" }),
   window: {
     minimize: async () => {},
     toggleMaximize: async () => false,
@@ -270,6 +310,17 @@ export const demoBridge: Bridge = {
       return store.settings;
     },
     testProvider: async () => ({ ok: true, message: "Demo mode · no network request" }),
+    // No folder picker in a browser: the demo trusts a sample folder.
+    addTrustedFolder: async () => {
+      const list = store.settings.trustedFolders || [];
+      const sample = "C:\\Users\\demo\\shared-libs";
+      store.settings = { ...store.settings, trustedFolders: list.includes(sample) ? list : [...list, sample] };
+      return store.settings;
+    },
+    removeTrustedFolder: async (dir: string) => {
+      store.settings = { ...store.settings, trustedFolders: (store.settings.trustedFolders || []).filter((entry) => entry !== dir) };
+      return store.settings;
+    },
   },
   projects: {
     list: async () => store.projects,

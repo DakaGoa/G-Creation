@@ -22,6 +22,8 @@ const api = {
     clearKey: () => ipcRenderer.invoke("settings:clearKey"),
     removeCustomProvider: (id) => ipcRenderer.invoke("settings:removeCustomProvider", id),
     testProvider: (provider) => ipcRenderer.invoke("settings:testProvider", provider),
+    addTrustedFolder: () => ipcRenderer.invoke("settings:addTrustedFolder"),
+    removeTrustedFolder: (dir) => ipcRenderer.invoke("settings:removeTrustedFolder", dir),
   },
 
   projects: {

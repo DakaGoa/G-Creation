@@ -8,6 +8,11 @@ export function SkillsSettings() {
   const { skills, skillsPath, refreshSkills, createSkill, toggleSkill, removeSkill, revealPath } = useStore();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLowerCase();
+  const shown = needle
+    ? skills.filter((skill) => `${skill.name} ${skill.description}`.toLowerCase().includes(needle))
+    : skills;
 
   useEffect(() => {
     void refreshSkills();
@@ -112,8 +117,18 @@ export function SkillsSettings() {
         </div>
       ) : (
         <>
+          {skills.length > 8 && (
+            <input
+              className="skill-filter"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder={`Filter ${skills.length} skills…`}
+              aria-label="Filter skills"
+              spellCheck={false}
+            />
+          )}
           <div className="mcp-list">
-            {skills.map((skill) => (
+            {shown.map((skill) => (
               <div key={skill.id} className={`mcp-card ${skill.enabled ? "connected" : "disabled"}`}>
                 <div className="mcp-card-row">
                   <span className={`mcp-status ${skill.enabled ? "connected" : "disabled"}`}>
@@ -123,7 +138,7 @@ export function SkillsSettings() {
                   <div className="mcp-main">
                     <div className="mcp-name-row">
                       <strong>{skill.name}</strong>
-                      <span className="chip">{skill.scope === "user" ? "global" : "project"}</span>
+                      <span className="chip">{skill.scope === "builtin" ? "built-in" : skill.scope === "user" ? "global" : "project"}</span>
                       {skill.files.length > 0 && (
                         <span className="chip">
                           {skill.files.length} file{skill.files.length === 1 ? "" : "s"}
@@ -156,7 +171,7 @@ export function SkillsSettings() {
                     >
                       <span />
                     </button>
-                    {confirm === skill.id ? (
+                    {skill.scope === "builtin" ? null : confirm === skill.id ? (
                       <span className="mcp-confirm">
                         <button
                           onClick={() => {

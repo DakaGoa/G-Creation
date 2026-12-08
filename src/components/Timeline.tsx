@@ -91,6 +91,36 @@ export function ToolCard({ tool }: { tool: ToolCall }) {
   );
 }
 
+/** Next steps the agent offered at the end of its turn; the checked ones go back as one message. */
+function Followups({ sessionId, items }: { sessionId: string; items: string[] }) {
+  const { send } = useStore();
+  const [picked, setPicked] = useState<string[]>([]);
+  const toggle = (item: string) =>
+    setPicked((prev) => (prev.includes(item) ? prev.filter((value) => value !== item) : [...prev, item]));
+  const done = () => {
+    const chosen = items.filter((item) => picked.includes(item));
+    if (!chosen.length) return;
+    const text = chosen.length === 1 ? chosen[0] : `Work on these next:\n${chosen.map((item, i) => `${i + 1}. ${item}`).join("\n")}`;
+    setPicked([]);
+    void send(sessionId, text);
+  };
+
+  return (
+    <div className="followups" role="group" aria-label="Suggested next steps">
+      <span className="followups-title">Next steps</span>
+      {items.map((item) => (
+        <label key={item} className="followup">
+          <input type="checkbox" checked={picked.includes(item)} onChange={() => toggle(item)} />
+          <span>{item}</span>
+        </label>
+      ))}
+      <button className="btn primary sm" disabled={!picked.length} onClick={done} type="button">
+        <Check size={12} /> Done{picked.length > 1 ? ` (${picked.length})` : ""}
+      </button>
+    </div>
+  );
+}
+
 function MessageFooter({ message }: { message: ChatMessage }) {
   const { settings } = useStore();
   const seconds = message.durationMs ? Math.max(1, Math.round(message.durationMs / 1000)) : null;
@@ -153,6 +183,9 @@ export function Message({ message }: { message: ChatMessage }) {
   }
 
   const hasContent = message.blocks.some((block) => (block.kind === "text" && block.text.trim()) || block.kind === "tools");
+  const followups = message.blocks.flatMap((block) =>
+    block.kind === "tools" ? block.tools.flatMap((tool) => (tool.name === "suggest_followups" ? tool.meta?.items ?? [] : [])) : [],
+  );
 
   return (
     <div className="message assistant">
@@ -174,11 +207,13 @@ export function Message({ message }: { message: ChatMessage }) {
           if (block.kind === "text") {
             return block.text.trim() ? <Markdown key={index} text={block.text} /> : null;
           }
-          return (
+          // Follow-ups render as checkboxes below the reply, not as a tool card.
+          const shown = block.tools.filter((tool) => tool.name !== "suggest_followups");
+          return shown.length ? (
             <div key={index} className="tool-group">
-              {block.tools.map((tool) => <ToolCard key={tool.id} tool={tool} />)}
+              {shown.map((tool) => <ToolCard key={tool.id} tool={tool} />)}
             </div>
-          );
+          ) : null;
         })}
 
         {!hasContent && isRunning && (
@@ -213,6 +248,8 @@ export function Message({ message }: { message: ChatMessage }) {
             </button>
           </div>
         )}
+
+        {isLast && !isRunning && active && followups.length > 0 && <Followups sessionId={active.id} items={followups} />}
       </div>
     </div>
   );

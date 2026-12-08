@@ -24,6 +24,8 @@ const baseSettings = {
   customProviders: [],
   lastProject: null,
   mcpServers: [],
+  /** Folders outside the project that the agent may also read and edit. */
+  trustedFolders: [],
 };
 
 const empty = () => ({ settings: baseSettings, projects: [], sessions: [], meta: { createdAt: Date.now() } });

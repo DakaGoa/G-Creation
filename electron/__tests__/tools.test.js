@@ -2,7 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { checkpoint, clip, decodeEntities, git, gitDiff, gitInfo, htmlToText, readFile, revertCheckpoint, runCommand, safePath } from "../tools.js";
+import {
+  checkpoint, clip, decodeEntities, git, gitDiff, gitInfo, htmlToText, readFile, revertCheckpoint, runCommand, safePath, setTrustedFolders,
+} from "../tools.js";
 
 let root;
 
@@ -31,6 +33,56 @@ describe("safePath", () => {
 
   it("allows the root itself", () => {
     expect(safePath(root, ".")).toBe(path.resolve(root));
+  });
+});
+
+describe("trusted folders", () => {
+  let shared;
+  const dir = () => path.join(root, ".checkpoint");
+
+  beforeEach(() => {
+    shared = fs.mkdtempSync(path.join(os.tmpdir(), "gc-shared-"));
+  });
+
+  afterEach(() => {
+    setTrustedFolders([]);
+    fs.rmSync(shared, { recursive: true, force: true });
+  });
+
+  it("lets a full path into a trusted folder, and nothing next to it", () => {
+    const file = path.join(shared, "lib", "a.js");
+    expect(() => safePath(root, file)).toThrow(/escapes the project/);
+    setTrustedFolders([shared]);
+    expect(safePath(root, file)).toBe(file);
+    expect(() => safePath(root, `${shared}-other${path.sep}a.js`)).toThrow(/escapes the project/);
+    expect(() => safePath(root, path.join(shared, "..", "a.js"))).toThrow(/escapes the project/);
+  });
+
+  it("undoes an edit in a trusted folder", () => {
+    setTrustedFolders([shared]);
+    const file = path.join(shared, "a.txt");
+    fs.writeFileSync(file, "before");
+    checkpoint(root, file, dir());
+    fs.writeFileSync(file, "after");
+
+    const result = revertCheckpoint(root, dir());
+    expect(result.restored).toEqual([file.split(path.sep).join("/")]);
+    expect(fs.readFileSync(file, "utf8")).toBe("before");
+  });
+
+  it("skips a file whose folder is no longer trusted, instead of writing it into the project", () => {
+    setTrustedFolders([shared]);
+    const file = path.join(shared, "a.txt");
+    fs.writeFileSync(file, "before");
+    checkpoint(root, file, dir());
+    fs.writeFileSync(file, "after");
+    setTrustedFolders([]);
+
+    const result = revertCheckpoint(root, dir());
+    expect(result.restored).toEqual([]);
+    expect(result.skipped).toEqual([file.split(path.sep).join("/")]);
+    expect(fs.readFileSync(file, "utf8")).toBe("after");
+    expect(fs.readdirSync(root)).toEqual([".checkpoint"]);
   });
 });
 

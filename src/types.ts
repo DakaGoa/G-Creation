@@ -26,8 +26,8 @@ export type CustomModel = {
 };
 
 export type Settings = {
-  theme: "dark" | "light" | "system";
-  accent: "violet" | "emerald" | "amber" | "sky" | "rose";
+  theme: "dark" | "light" | "cream" | "system";
+  accent: "violet" | "emerald" | "amber" | "sky" | "rose" | "orange";
   fontSize: number;
   density: "comfortable" | "compact";
   autoAccept: boolean;
@@ -44,6 +44,8 @@ export type Settings = {
   lastProject: string | null;
   /** Skill ids the user switched off, e.g. "project:release-notes". */
   disabledSkills?: string[];
+  /** Folders outside the project that the agent may also read and edit. */
+  trustedFolders?: string[];
 };
 
 export type Project = {
@@ -63,7 +65,7 @@ export type ToolCall = {
   status: "awaiting" | "running" | "ok" | "error";
   result?: string;
   output?: string;
-  meta?: { path?: string; before?: string; after?: string; created?: boolean; hits?: number; server?: string; tool?: string; skill?: string; resource?: string };
+  meta?: { path?: string; before?: string; after?: string; created?: boolean; hits?: number; server?: string; tool?: string; skill?: string; resource?: string; items?: string[] };
 };
 
 export type MessageBlock =
@@ -155,7 +157,7 @@ export type Skill = {
   folder: string;
   dir: string;
   path: string;
-  scope: "project" | "user";
+  scope: "project" | "user" | "builtin";
   source: string;
   files: { name: string; path: string; size: number }[];
   lines: number;
@@ -266,6 +268,8 @@ export type Bridge = {
     clearKey: () => Promise<Settings>;
     removeCustomProvider: (id: string) => Promise<Settings>;
     testProvider: (provider: Partial<Provider> & { apiKey?: string }) => Promise<{ ok: boolean; message: string; models?: string[] }>;
+    addTrustedFolder: () => Promise<Settings>;
+    removeTrustedFolder: (dir: string) => Promise<Settings>;
   };
   projects: {
     list: () => Promise<Project[]>;
@@ -348,7 +352,7 @@ export type Bridge = {
     stop: (sessionId: string) => Promise<boolean>;
     respond: (sessionId: string, id: string, decision: "allow" | "always" | "deny") => Promise<boolean>;
     checkpoints: (sessionId: string) => Promise<Checkpoint[]>;
-    revert: (payload: { sessionId: string; turnId: string; root: string }) => Promise<{ ok: boolean; restored: string[]; removed: string[]; reason?: string }>;
+    revert: (payload: { sessionId: string; turnId: string; root: string }) => Promise<{ ok: boolean; restored: string[]; removed: string[]; skipped?: string[]; reason?: string }>;
     onEvent: (handler: (payload: { sessionId: string; event: AgentEvent }) => void) => () => void;
     onCheckpoints: (handler: (payload: { sessionId: string }) => void) => () => void;
   };

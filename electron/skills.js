@@ -11,6 +11,9 @@ import path from "node:path";
  *   <project>/.g-creation/skills/<skill>/SKILL.md   (created from Settings → Skills)
  *   <project>/.claude/skills/<skill>/SKILL.md       (compatible with Claude skills)
  *   <userData>/skills/<skill>/SKILL.md              (available in every project)
+ *   <resources>/skills/<skill>/SKILL.md             (built in: shipped with the app, read-only)
+ *
+ * Sources are searched in that order, so a project or user skill wins over a built-in one with the same name.
  *
  * The agent only sees a name + description index and pulls the full
  * instructions with the `use_skill` tool when the work matches.
@@ -37,16 +40,28 @@ function isDir(dir) {
   }
 }
 
-/** Frontmatter is deliberately simple: `key: value` lines, no nesting. */
+/**
+ * Frontmatter is read simply: top-level `key: value` lines. An indented line continues the key above it,
+ * which covers YAML block values (`description: >` or `|`) and long values wrapped onto the next lines.
+ */
 export function parseSkillFile(text) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(String(text || ""));
   if (!match) return { data: {}, body: String(text || "") };
   const data = {};
+  let key = "";
+  let block = "";
   for (const line of match[1].split(/\r?\n/)) {
     const pair = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
-    if (!pair) continue;
-    data[pair[1].toLowerCase()] = pair[2].trim().replace(/^["']|["']$/g, "");
+    if (pair) {
+      key = pair[1].toLowerCase();
+      const value = pair[2].trim();
+      block = /^[>|][+-]?$/.test(value) ? value[0] : "";
+      data[key] = block ? "" : value;
+    } else if (key && /^\s+\S/.test(line)) {
+      data[key] = data[key] ? `${data[key]}${block === "|" ? "\n" : " "}${line.trim()}` : line.trim();
+    }
   }
+  for (const name of Object.keys(data)) data[name] = data[name].replace(/^["']|["']$/g, "");
   return { data, body: String(text || "").slice(match[0].length) };
 }
 
@@ -76,21 +91,22 @@ function listFiles(dir, base = "", depth = 0) {
   return out;
 }
 
-function sources({ root, userDir }) {
+function sources({ root, userDir, builtinDir }) {
   const list = [];
   if (root) {
     list.push({ id: "project", dir: path.join(root, PROJECT_SOURCE), label: PROJECT_SOURCE, scope: "project" });
     list.push({ id: "claude", dir: path.join(root, COMPAT_SOURCE), label: COMPAT_SOURCE, scope: "project" });
   }
   if (userDir) list.push({ id: "user", dir: userDir, label: "app data", scope: "user" });
+  if (builtinDir) list.push({ id: "builtin", dir: builtinDir, label: "built-in", scope: "builtin" });
   return list;
 }
 
 /** Every skill visible for a project, with enablement resolved from settings. */
-export function scan({ root, userDir, disabled = [] } = {}) {
+export function scan({ root, userDir, builtinDir, disabled = [] } = {}) {
   const off = new Set(disabled || []);
   const found = [];
-  for (const source of sources({ root, userDir })) {
+  for (const source of sources({ root, userDir, builtinDir })) {
     if (!isDir(source.dir)) continue;
     let folders = [];
     try {
@@ -131,10 +147,10 @@ export function scan({ root, userDir, disabled = [] } = {}) {
   return found;
 }
 
-function find({ root, userDir, id, disabled }) {
+function find({ root, userDir, builtinDir, id, disabled }) {
   const needle = String(id || "").trim().toLowerCase();
   if (!needle) throw new Error("A skill name is required.");
-  const all = scan({ root, userDir, disabled });
+  const all = scan({ root, userDir, builtinDir, disabled });
   const matches = (item) =>
     item.id.toLowerCase() === needle || item.name.toLowerCase() === needle || item.folder.toLowerCase() === needle;
   // A turned-off skill must not shadow an enabled one with the same name.
@@ -147,8 +163,8 @@ function find({ root, userDir, id, disabled }) {
 }
 
 /** Read a skill's instructions, or one of its resource files. */
-export function read({ root, userDir, id, resource, disabled = [] } = {}) {
-  const skill = find({ root, userDir, id, disabled });
+export function read({ root, userDir, builtinDir, id, resource, disabled = [] } = {}) {
+  const skill = find({ root, userDir, builtinDir, id, disabled });
   if (!skill.enabled) throw new Error(`${skill.name} is turned off in Settings → Skills.`);
   if (!resource) {
     return { name: skill.name, resource: "", text: fs.readFileSync(path.join(skill.dir, "SKILL.md"), "utf8") };
@@ -186,9 +202,10 @@ export function create({ root, userDir, name, description = "", body = "", scope
   return { dir, path: path.join(dir, "SKILL.md") };
 }
 
-/** Delete a skill folder. Only folders inside a known skills directory are touched. */
-export function remove({ root, userDir, id } = {}) {
-  const skill = find({ root, userDir, id });
+/** Delete a skill folder. Only folders inside a project or app-data skills directory are touched; built-ins stay. */
+export function remove({ root, userDir, builtinDir, id } = {}) {
+  const skill = find({ root, userDir, builtinDir, id });
+  if (skill.scope === "builtin") throw new Error(`${skill.name} ships with G-Creation. Turn it off instead.`);
   const allowed = sources({ root, userDir }).some((source) => skill.dir.startsWith(source.dir + path.sep));
   if (!allowed) throw new Error("That skill lives outside the skills folders.");
   fs.rmSync(skill.dir, { recursive: true, force: true });

@@ -12,11 +12,31 @@ const IGNORED = new Set([
 const MAX_READ = 220_000;
 const MAX_TOOL_RESULT = 60_000;
 
+/** Folders the user trusts besides the project: the tools also work there, given a full path. */
+let trusted = [];
+
+export function setTrustedFolders(dirs) {
+  trusted = (Array.isArray(dirs) ? dirs : []).filter((dir) => typeof dir === "string" && dir).map((dir) => path.resolve(dir));
+}
+
+export function trustedFolders() {
+  return [...trusted];
+}
+
+function inside(base, full) {
+  const fold = (p) => (process.platform === "win32" ? p.toLowerCase() : p);
+  return fold(full) === fold(base) || fold(full).startsWith(fold(base) + path.sep);
+}
+
 export function safePath(root, rel) {
-  const normalized = path.normalize(String(rel || ".")).replace(/^([/\\])+/, "");
-  const full = path.resolve(root, normalized);
-  const base = path.resolve(root);
-  if (full !== base && !full.startsWith(base + path.sep)) throw new Error(`Path escapes the project: ${rel}`);
+  const raw = path.normalize(String(rel || "."));
+  if (path.isAbsolute(raw)) {
+    const full = path.resolve(raw);
+    if (trusted.some((dir) => inside(dir, full))) return full;
+  }
+  // Anything else is read from the project root, a leading slash included.
+  const full = path.resolve(root, raw.replace(/^([/\\])+/, ""));
+  if (!inside(path.resolve(root), full)) throw new Error(`Path escapes the project and the trusted folders: ${rel}`);
   return full;
 }
 
@@ -364,8 +384,8 @@ export function clip(text) {
 export function checkpoint(root, rel, dir) {
   if (!dir) return { saved: false };
   const full = safePath(root, rel);
-  // One name per file, however the model spelled it (a.ts, ./a.ts, D:\proj\a.ts).
-  const key = path.relative(path.resolve(root), full).split(path.sep).join("/");
+  // One name per file, however the model spelled it (a.ts, ./a.ts, D:\proj\a.ts). Trusted-folder files keep their full path.
+  const key = (inside(path.resolve(root), full) ? path.relative(path.resolve(root), full) : full).split(path.sep).join("/");
   const sameFile = (a, b) => (process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b);
   const manifestPath = path.join(dir, "manifest.json");
   let manifest = [];
@@ -376,7 +396,7 @@ export function checkpoint(root, rel, dir) {
   if (manifest.some((entry) => typeof entry?.path === "string" && sameFile(entry.path, key))) return { saved: false };
   const existed = fs.existsSync(full);
   if (existed) {
-    const target = path.join(dir, "files", key);
+    const target = path.join(dir, copyName(key));
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(full, target);
   }
@@ -386,10 +406,16 @@ export function checkpoint(root, rel, dir) {
   return { saved: true, created: !existed };
 }
 
+/** Where a checkpoint keeps its copy: project files under files/, trusted-folder files (full paths) under outside/. */
+function copyName(key) {
+  return path.isAbsolute(key) ? path.join("outside", key.replace(/:/g, "")) : path.join("files", key);
+}
+
 /**
  * Put every file in a checkpoint back. Files the turn created are removed;
  * files it changed are restored. Paths come from the manifest but are still
- * resolved through safePath, so a bad manifest cannot write outside the project.
+ * resolved through safePath, so a bad manifest cannot write outside the project
+ * and the trusted folders. A file in a folder that is no longer trusted is skipped.
  */
 export function revertCheckpoint(root, dir) {
   const manifestPath = path.join(dir, "manifest.json");
@@ -402,12 +428,19 @@ export function revertCheckpoint(root, dir) {
   }
   const restored = [];
   const removed = [];
+  const skipped = [];
   for (const entry of manifest) {
     if (!entry || typeof entry.path !== "string") continue;
     let full;
     try {
       full = safePath(root, entry.path);
     } catch {
+      skipped.push(entry.path);
+      continue;
+    }
+    // An untrusted full path would otherwise land inside the project as a relative one.
+    if (path.isAbsolute(entry.path) && full !== path.resolve(entry.path)) {
+      skipped.push(entry.path);
       continue;
     }
     if (entry.created) {
@@ -417,7 +450,7 @@ export function revertCheckpoint(root, dir) {
       }
       continue;
     }
-    const source = path.join(dir, "files", entry.path);
+    const source = path.join(dir, copyName(entry.path));
     if (!fs.existsSync(source)) continue;
     fs.mkdirSync(path.dirname(full), { recursive: true });
     fs.copyFileSync(source, full);
@@ -427,7 +460,7 @@ export function revertCheckpoint(root, dir) {
   try {
     fs.renameSync(manifestPath, path.join(dir, "manifest.undone.json"));
   } catch {}
-  return { ok: true, restored, removed };
+  return { ok: true, restored, removed, skipped };
 }
 
 /** Runs git without a shell, so a file or branch name can never be read as a command. */

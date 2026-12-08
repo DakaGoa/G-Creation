@@ -1,6 +1,8 @@
 node_modules/
 dist/
 release/
+# Third-party skills, downloaded by `npm run skills` at pinned commits and packed into the installer.
+bundled-skills/
 
 .rea/
 *.log

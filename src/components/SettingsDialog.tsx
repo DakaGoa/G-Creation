@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  Cable, Check, Cpu, GitBranch, Info, Keyboard, Palette, Plug, RefreshCw, Server, ShieldCheck, Smartphone, Sparkles, Trash2, X, Zap,
+  Cable, Check, Cpu, FolderPlus, GitBranch, Info, Keyboard, Palette, Plug, RefreshCw, Server, ShieldCheck, Smartphone, Sparkles, Trash2, X, Zap,
 } from "lucide-react";
 import type { CustomModel, CustomProvider } from "@/types";
 import { useStore } from "@/state/store";
@@ -47,7 +47,7 @@ export function SettingsDialog() {
   const {
     settings, settingsOpen, settingsSection, setSettingsOpen, setSettingsSection, updateSettings,
     updateProvider, clearKey, removeCustomProvider, testProvider, info, toast, detectFreellm, loadModels,
-    updateStatus, checkUpdate, installUpdate,
+    updateStatus, checkUpdate, installUpdate, addTrustedFolder, removeTrustedFolder,
   } = useStore();
   const updateText =
     !updateStatus ? "Not checked yet."
@@ -280,6 +280,30 @@ export function SettingsDialog() {
               <div className="setting-group">
                 <div className="setting-row static">
                   <span className="setting-copy">
+                    <span className="setting-label">Trusted folders</span>
+                    <span className="setting-detail">
+                      The agent always works in the open project. It may also read and edit files in these folders, in every
+                      project. Changes there still ask for approval unless auto-accept is on.
+                    </span>
+                  </span>
+                  <button className="btn ghost sm" onClick={() => void addTrustedFolder()} type="button">
+                    <FolderPlus size={13} /> Add folder
+                  </button>
+                </div>
+                {(settings.trustedFolders ?? []).map((dir) => (
+                  <div className="setting-row static" key={dir}>
+                    <span className="setting-copy">
+                      <span className="setting-detail mono">{dir}</span>
+                    </span>
+                    <button className="icon-btn tiny" onClick={() => void removeTrustedFolder(dir)} aria-label={`Stop trusting ${dir}`} title="Stop trusting" type="button">
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="setting-group">
+                <div className="setting-row static">
+                  <span className="setting-copy">
                     <span className="setting-label">Data location</span>
                     <span className="setting-detail mono">{info?.dataPath}</span>
                   </span>
@@ -302,8 +326,14 @@ export function SettingsDialog() {
               <div className="field">
                 <span className="field-label">Theme</span>
                 <div className="segmented">
-                  {(["system", "light", "dark"] as const).map((theme) => (
-                    <button key={theme} className={settings.theme === theme ? "active" : ""} onClick={() => void updateSettings({ theme })} type="button">
+                  {(["system", "light", "cream", "dark"] as const).map((theme) => (
+                    <button
+                      key={theme}
+                      className={settings.theme === theme ? "active" : ""}
+                      // Cream is designed around orange; the accent can still be changed below.
+                      onClick={() => void updateSettings(theme === "cream" ? { theme, accent: "orange" } : { theme })}
+                      type="button"
+                    >
                       {theme}
                     </button>
                   ))}

@@ -32,6 +32,11 @@ const PRESETS: Array<{ label: string; draft: Draft }> = [
       envText: "GITHUB_PERSONAL_ACCESS_TOKEN=",
     },
   },
+  {
+    // 21st.dev Magic: UI components from a prompt. The key comes from 21st.dev/magic/console.
+    label: "21st.dev Magic",
+    draft: { name: "21st-magic", transport: "stdio", command: "npx", argsText: "-y\n@21st-dev/magic@latest", envText: "API_KEY=" },
+  },
 ];
 
 const pairsToText = (pairs: Record<string, string> = {}) =>

@@ -1,0 +1,39 @@
+{
+  "_comment": "Skills G-Creation ships with. `npm run skills` downloads these folders at the pinned commits into bundled-skills/, which the installer includes. A path ending in /* takes every skill folder inside it. Only sources whose license allows redistribution are listed.",
+  "sources": [
+    { "repo": "addyosmani/agent-skills", "commit": "57d90c8b288b6d87787e6451f24af6e095ef4488", "license": "MIT", "paths": ["skills/*"] },
+    { "repo": "vercel-labs/skills", "commit": "fc1cc73bceaeba2ffa1d1d8f8a0096663f504c6b", "license": "MIT", "paths": ["skills/find-skills"] },
+    { "repo": "Leonxlnx/taste-skill", "commit": "952435f63acece7d2fcb4b4d3c1786c1c43603e0", "license": "MIT", "paths": ["skills/taste-skill"] },
+    { "repo": "emilkowalski/skills", "commit": "f2a50de0df80919bea4a498af1c7d2b38bce5ebf", "license": "MIT", "paths": ["skills/animate", "skills/apple-design"] },
+    { "repo": "nextlevelbuilder/ui-ux-pro-max-skill", "commit": "a3cceff753ff78e86908584bf1c36e4fbfb4365b", "license": "MIT", "paths": [".claude/skills/ui-ux-pro-max"] },
+    {
+      "repo": "anthropics/skills",
+      "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+      "license": "Apache-2.0",
+      "paths": ["skills/pdf", "skills/webapp-testing", "skills/mcp-builder", "skills/canvas-design", "skills/theme-factory"]
+    },
+    { "repo": "obra/superpowers", "commit": "22f0b463e7a5e579904dd6211a520321035526f7", "license": "MIT", "paths": ["skills/systematic-debugging", "skills/using-superpowers"] },
+    { "repo": "anthropics/knowledge-work-plugins", "commit": "dd766e19e97d2aec04c83df34fbde08760e13171", "license": "Apache-2.0", "paths": ["design/skills/*"] },
+    { "repo": "zarazhangrui/frontend-slides", "commit": "9906a34d640d2111f724544cbc50f7f130569ae1", "license": "MIT", "paths": ["plugins/frontend-slides/skills/frontend-slides"] },
+    { "repo": "ConardLi/garden-skills", "commit": "f2d7adeaf53dcce3d0eb19cbffe8c04f4c636c2a", "license": "MIT", "paths": ["skills/web-design-engineer"] },
+    { "repo": "MengTo/Skills", "commit": "6f5ed48224e2ae56f5f9b18cbbd804dbfc233076", "license": "MIT", "paths": ["agent-skills/web-design/build-awwwards-quality-sites"] },
+    { "repo": "Owl-Listener/designer-skills", "commit": "42241ae6e1f74a536a731923b4ea3ec24a3a6a43", "license": "MIT", "paths": ["*/skills/*"] },
+    { "repo": "supabase/agent-skills", "commit": "c9be0e931b7930f7d02126d04774d904c381e7d7", "license": "MIT", "paths": ["skills/supabase-postgres-best-practices"] },
+    { "repo": "conorluddy/ios-simulator-skill", "commit": "86fb9ba90a438bd2ee7ab640165bd77da396d941", "license": "MIT", "paths": ["ios-simulator-skill/skills/ios-simulator-skill"] },
+    { "repo": "ehmo/platform-design-skills", "commit": "38dad6e1e3c7f0c430a87903b3237f52922e0f4c", "license": "MIT", "paths": ["skills/*"] },
+    { "repo": "sanjay3290/ai-skills", "commit": "c84255839a1bfaa06d681aa528f9b50d70002afb", "license": "Apache-2.0", "paths": ["skills/deep-research"] },
+    { "repo": "ugurozpinar/agent-ready", "commit": "ddc0c6f56a52ebecfa15302a47e20c21bcf34cee", "license": "MIT", "paths": ["plugin/skills/agent-ready"] },
+    { "repo": "trailofbits/skills", "commit": "149d7b21f4067765b82e67029730b42d228ef4b4", "license": "CC-BY-SA-4.0", "paths": ["plugins/modern-python/skills/modern-python"] },
+    { "repo": "getsentry/skills", "commit": "a582c51ee29d0f35e6ac321340796f77d43da733", "license": "Apache-2.0", "paths": ["skills/find-bugs"] },
+    { "repo": "cloudflare/skills", "commit": "a1a43d22585ad23bc4e51dc45dd70be030315939", "license": "Apache-2.0", "paths": ["skills/agents-sdk"] },
+    { "repo": "phone-harness/phone-harness", "commit": "f5096606b10eb757d03467944bccd82f8aba385f", "license": "MIT", "paths": ["."], "name": "phone-harness", "files": ["SKILL.md"] }
+  ],
+  "notBundled": {
+    "vercel-labs/agent-skills@web-design-guidelines": "No license in the repository, so it can't be redistributed.",
+    "op7418/NanoBanana-PPT-Skills": "No license in the repository.",
+    "asklokesh/claudeskill-loki-mode": "Business Source License 1.1: not allowed inside a product offered to others.",
+    "better-auth/skills": "No license in the repository.",
+    "ibelick/ui-skills": "A skills directory website, not a skill pack.",
+    "@21st-dev/cli": "An MCP server, not a skill: offered as the 21st.dev Magic preset in Settings → MCP servers."
+  }
+}

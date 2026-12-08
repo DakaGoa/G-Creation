@@ -1,7 +1,7 @@
 {
   "name": "g-creation",
   "productName": "G-Creation",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "G-Creation — a modern desktop AI coding agent workspace.",
   "author": "G-Creation",
   "type": "module",
@@ -13,8 +13,9 @@
     "app": "electron .",
     "preview": "vite preview --port 4173 --strictPort",
     "test": "vitest run",
-    "package": "npm run build && electron-builder --win nsis portable",
-    "package:dir": "npm run build && electron-builder --win --dir"
+    "skills": "node scripts/fetch-skills.mjs",
+    "package": "npm run skills && npm run build && electron-builder --win nsis portable",
+    "package:dir": "npm run skills && npm run build && electron-builder --win --dir"
   },
   "build": {
     "appId": "com.gcreation.desktop",
@@ -28,6 +29,12 @@
       "dist/**/*",
       "build/icon.png",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "bundled-skills",
+        "to": "skills"
+      }
     ],
     "win": {
       "icon": "build/icon.png",

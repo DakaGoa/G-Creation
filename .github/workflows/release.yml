@@ -25,6 +25,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      # The bundled skills are not in git: fetch them at the commits pinned in skills/sources.json.
+      - run: npm run skills
       # One target per step: two targets publishing at once each create their own draft release.
       - run: npx electron-builder --win nsis --publish always
         env:

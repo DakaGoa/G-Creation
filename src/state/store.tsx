@@ -61,6 +61,8 @@ type Value = {
   updateProvider: (patch: Partial<Settings["provider"]> & { apiKey?: string }) => Promise<void>;
   clearKey: () => Promise<void>;
   removeCustomProvider: (id: string) => Promise<void>;
+  addTrustedFolder: () => Promise<void>;
+  removeTrustedFolder: (dir: string) => Promise<void>;
   testProvider: (patch: Partial<Settings["provider"]> & { apiKey?: string }) => Promise<{ ok: boolean; message: string; models?: string[] }>;
   openPath: (path: string) => Promise<void>;
   saveFile: () => Promise<void>;
@@ -513,10 +515,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           return;
         }
         const changed = result.restored.length + result.removed.length;
+        const skipped = result.skipped || [];
         toast(
           changed ? `Reverted ${changed} file${changed === 1 ? "" : "s"}` : "Nothing to revert",
-          [...result.restored.map((p) => `restored ${p}`), ...result.removed.map((p) => `removed ${p}`)].join(", ") || undefined,
-          changed ? "success" : "info",
+          [
+            ...result.restored.map((p) => `restored ${p}`),
+            ...result.removed.map((p) => `removed ${p}`),
+            ...skipped.map((p) => `skipped ${p} (its folder is no longer trusted)`),
+          ].join(", ") || undefined,
+          skipped.length ? "error" : changed ? "success" : "info",
         );
         await loadCheckpoints(sessionId);
       } catch (error: any) {
@@ -782,6 +789,22 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [bridge, toast],
   );
 
+  const addTrustedFolder = useCallback(async () => {
+    const before = settingsRef.current.trustedFolders?.length ?? 0;
+    const next = await bridge.settings.addTrustedFolder();
+    setSettings(next);
+    const added = next.trustedFolders?.[next.trustedFolders.length - 1];
+    if ((next.trustedFolders?.length ?? 0) > before && added) toast("Folder trusted", added, "success");
+  }, [bridge, toast]);
+
+  const removeTrustedFolder = useCallback(
+    async (dir: string) => {
+      setSettings(await bridge.settings.removeTrustedFolder(dir));
+      toast("Folder no longer trusted", dir, "info");
+    },
+    [bridge, toast],
+  );
+
   const testProvider = useCallback(
     (patch: Partial<Settings["provider"]> & { apiKey?: string }) => bridge.settings.testProvider(patch),
     [bridge],
@@ -967,7 +990,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       rightTab, showRight, palette, settingsOpen, settingsSection, fileQuery, fileMatches, toasts, sidebarOpen,
       createSession, openSession, closeTab, goHome, renameSession, deleteSession, togglePin, archiveSession,
       send, stop, respond, retry, editQueued, addProject, removeProject, setProject, updateSettings, updateProvider,
-      clearKey, removeCustomProvider, testProvider, openPath, saveFile, closeFile,
+      clearKey, removeCustomProvider, addTrustedFolder, removeTrustedFolder, testProvider, openPath, saveFile, closeFile,
       setRightTab, toggleRight, setPalette, setSettingsOpen: setSettingsModal, setSettingsSection,
       setSidebarOpen, toast, dismissToast: (id) => setToasts((list) => list.filter((t) => t.id !== id)),
       searchFiles, exportSession, todos: active?.todos ?? [],
@@ -981,7 +1004,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       rightTab, showRight, palette, settingsOpen, settingsSection,       fileQuery, fileMatches, toasts, sidebarOpen,
       createSession, openSession, closeTab, goHome, renameSession, deleteSession, togglePin, archiveSession,
       send, stop, respond, retry, editQueued, addProject, removeProject, setProject, updateSettings, updateProvider,
-      clearKey, removeCustomProvider, testProvider, openPath, saveFile, closeFile, toggleRight, setSettingsModal, toast, searchFiles, exportSession,
+      clearKey, removeCustomProvider, addTrustedFolder, removeTrustedFolder, testProvider, openPath, saveFile, closeFile, toggleRight, setSettingsModal, toast, searchFiles, exportSession,
       detectFreellm, loadModels,
       mcp, saveMcp, removeMcp, toggleMcp, reconnectMcp,
       skills, skillsPath, refreshSkills, createSkill, toggleSkill, removeSkill, revealPath,

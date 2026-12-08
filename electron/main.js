@@ -10,6 +10,7 @@ import { McpManager } from "./mcp.js";
 import { RemoteServer } from "./remote.js";
 import * as skills from "./skills.js";
 import * as github from "./github.js";
+import { startUpdates } from "./updates.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const devUrl = process.env.GC_DEV_URL;
@@ -71,7 +72,8 @@ function createWindow() {
     minHeight: 620,
     show: false,
     frame: false,
-    backgroundColor: "#0b0d10",
+    // The window paints this before the interface loads; match the saved theme so a light theme doesn't flash dark.
+    backgroundColor: { cream: "#f6eedf", light: "#f6f5f1" }[store.getState().settings.theme] || "#0b0d10",
     icon: path.join(__dirname, "..", "build", "icon.png"),
     titleBarStyle: "hidden",
     trafficLightPosition: { x: 14, y: 12 },
@@ -136,6 +138,7 @@ if (process.platform === "win32") app.setAppUserModelId("com.gcreation.desktop")
 
 app.whenReady().then(() => {
   store.load();
+  tools.setTrustedFolders(store.getState().settings.trustedFolders);
   remote = createRemote();
   createWindow();
   void mcp.startAll();
@@ -173,32 +176,43 @@ function sendUpdate(status) {
   win?.webContents.send("updates:status", status);
 }
 
+/** Set once updates run: an installed build only. A dev run has no feed, and the portable app can't replace itself. */
+let updates = null;
+
 function setupUpdates() {
-  if (!updater) return;
-  // Updates are only meaningful for an installed build; a dev run has no feed.
-  if (!app.isPackaged) return;
-  updater.autoDownload = true;
-  updater.on("update-available", (info) => sendUpdate({ state: "available", version: info?.version || "" }));
-  updater.on("update-not-available", () => sendUpdate({ state: "current", version: app.getVersion() }));
-  updater.on("update-downloaded", (info) => sendUpdate({ state: "ready", version: info?.version || "" }));
-  updater.on("error", (error) => sendUpdate({ state: "error", message: error?.message || String(error) }));
-  updater.checkForUpdates().catch((error) => sendUpdate({ state: "error", message: error?.message || String(error) }));
+  if (!updater || !app.isPackaged || process.env.PORTABLE_EXECUTABLE_DIR) return;
+  updates = startUpdates({
+    updater,
+    currentVersion: app.getVersion(),
+    send: sendUpdate,
+    isBusy: () => running.size > 0,
+    ask: askToInstall,
+  });
 }
 
-ipcMain.handle("updates:check", async () => {
-  if (!updater || !app.isPackaged) return { state: "unsupported", version: app.getVersion() };
-  try {
-    const result = await updater.checkForUpdates();
-    const version = result?.updateInfo?.version || "";
-    return { state: version && version !== app.getVersion() ? "available" : "current", version };
-  } catch (error) {
-    return { state: "error", message: error?.message || String(error) };
-  }
-});
+/** The one question the user answers: install the downloaded version now, or when they close the app. */
+async function askToInstall({ version, busy }) {
+  const options = {
+    type: "info",
+    title: "Update ready",
+    message: `G-Creation ${version} is ready to install.`,
+    detail: busy
+      ? "An agent is still working. Restarting now stops it; choose the second option to install when you close G-Creation."
+      : "Installing takes a few seconds, then G-Creation opens again.",
+    buttons: ["Restart now", "When I close G-Creation"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  };
+  const { response } = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+  return response === 0 ? "now" : "on-quit";
+}
+
+ipcMain.handle("updates:check", () => (updates ? updates.check() : { state: "unsupported", version: app.getVersion() }));
 
 ipcMain.handle("updates:install", () => {
-  if (!updater) return false;
-  updater.quitAndInstall();
+  if (!updates) return false;
+  updates.install();
   return true;
 });
 
@@ -227,9 +241,32 @@ ipcMain.handle("window:state", () => ({ maximized: !!win?.isMaximized(), fullscr
 ipcMain.handle("settings:get", () => publicSettings());
 
 ipcMain.handle("settings:set", (_event, patch) => {
-  store.setSettings(patch);
+  // Trusted folders change only through the folder picker below, never through a plain patch.
+  const { trustedFolders: _ignored, ...rest } = patch || {};
+  store.setSettings(rest);
   return publicSettings();
 });
+
+function setTrusted(list) {
+  store.setSettings({ trustedFolders: list });
+  tools.setTrustedFolders(list);
+  return publicSettings();
+}
+
+/** The user picks a folder on this PC; the agent may then work there too. */
+ipcMain.handle("settings:addTrustedFolder", async () => {
+  const result = await dialog.showOpenDialog(win, { title: "Trust a folder", properties: ["openDirectory", "createDirectory"] });
+  const picked = result.canceled ? "" : result.filePaths[0];
+  const list = store.getState().settings.trustedFolders || [];
+  if (!picked) return publicSettings();
+  const dir = path.resolve(picked);
+  const same = (a) => (process.platform === "win32" ? a.toLowerCase() === dir.toLowerCase() : a === dir);
+  return list.some(same) ? publicSettings() : setTrusted([...list, dir]);
+});
+
+ipcMain.handle("settings:removeTrustedFolder", (_event, dir) =>
+  setTrusted((store.getState().settings.trustedFolders || []).filter((entry) => entry !== dir)),
+);
 
 ipcMain.handle("settings:setProvider", (_event, provider) => {
   const settings = store.getState().settings;
@@ -645,14 +682,31 @@ ipcMain.handle("mcp:reconnect", async (_event, id) => {
 /* -------------------------------- skills ------------------------------- */
 
 const skillsDir = () => path.join(app.getPath("userData"), "skills");
+/** Skills shipped with the app: resources/skills when installed, bundled-skills/ (npm run skills) from source. */
+const builtinSkillsDir = () =>
+  app.isPackaged ? path.join(process.resourcesPath, "skills") : path.join(__dirname, "..", "bundled-skills");
 
 function skillScan(root) {
   if (!root) return [];
   return skills.scan({
     root,
     userDir: skillsDir(),
+    builtinDir: builtinSkillsDir(),
     disabled: store.getState().settings.disabledSkills || [],
   });
+}
+
+/** What the agent sees: a skill whose name is already taken is listed by its unique id. */
+function skillIndex(root) {
+  const seen = new Set();
+  return skillScan(root)
+    .filter((skill) => skill.enabled)
+    .map(({ id, name, description, scope }) => {
+      const key = name.toLowerCase();
+      const unique = !seen.has(key);
+      seen.add(key);
+      return { id, name: unique ? name : id, description, scope };
+    });
 }
 
 ipcMain.handle("skills:list", (_event, root) => skillScan(root));
@@ -678,7 +732,7 @@ ipcMain.handle("skills:toggle", (_event, payload = {}) => {
 });
 
 ipcMain.handle("skills:remove", (_event, payload = {}) => {
-  skills.remove({ root: payload.root, userDir: skillsDir(), id: payload.id });
+  skills.remove({ root: payload.root, userDir: skillsDir(), builtinDir: builtinSkillsDir(), id: payload.id });
   return skillScan(payload.root);
 });
 
@@ -737,13 +791,12 @@ function startAgentRun({ sessionId, session, settings, context, origin = "deskto
       call: (serverId, toolName, args) => mcp.callTool(serverId, toolName, args),
     },
     skills: {
-      available: skillScan(liveSession.projectPath)
-        .filter((skill) => skill.enabled)
-        .map(({ id, name, description, scope }) => ({ id, name, description, scope })),
+      available: skillIndex(liveSession.projectPath),
       load: (name, resource) =>
         skills.read({
           root: liveSession.projectPath,
           userDir: skillsDir(),
+          builtinDir: builtinSkillsDir(),
           id: name,
           resource,
           disabled: store.getState().settings.disabledSkills || [],
