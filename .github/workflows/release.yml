@@ -27,10 +27,15 @@ jobs:
       - run: npm run build
       # The bundled skills are not in git: fetch them at the commits pinned in skills/sources.json.
       - run: npm run skills
-      # One target per step: two targets publishing at once each create their own draft release.
-      - run: npx electron-builder --win nsis --publish always
+      # Build without publishing: electron-builder uploads files in parallel, and each upload can
+      # create its own draft. One gh call below puts every file in a single draft instead.
+      - run: npx electron-builder --win nsis portable --publish never
+      - name: Upload to a draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - run: npx electron-builder --win portable --publish always
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" --draft --title "$v" \
+            "release/G-Creation-Setup-$v.exe" "release/G-Creation-Setup-$v.exe.blockmap" \
+            "release/G-Creation-Portable-$v.exe" release/latest.yml
