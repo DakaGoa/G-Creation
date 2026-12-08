@@ -1,7 +1,7 @@
 {
   "name": "g-creation",
   "productName": "G-Creation",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "G-Creation — a modern desktop AI coding agent workspace.",
   "author": "G-Creation",
   "type": "module",
