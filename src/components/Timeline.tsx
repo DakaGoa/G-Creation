@@ -1,0 +1,219 @@
+import { useState } from "react";
+import {
+  AlertTriangle, Cable, Check, ChevronDown, ChevronRight, FileEdit, FilePlus2, FolderTree, Globe, Loader2,
+  Play, RotateCcw, Search, ShieldQuestion, SquareTerminal, Undo2,
+} from "lucide-react";
+import type { ChatMessage, ToolCall } from "@/types";
+import { Markdown } from "@/lib/markdown";
+import { useStore } from "@/state/store";
+import { diffLines } from "@/lib/diff";
+
+const TOOL_META: Record<string, { label: string; icon: typeof Play }> = {
+  read_file: { label: "Read file", icon: FileEdit },
+  write_file: { label: "Write file", icon: FilePlus2 },
+  edit_file: { label: "Edit file", icon: FileEdit },
+  list_files: { label: "List files", icon: FolderTree },
+  search_files: { label: "Find files", icon: Search },
+  search_text: { label: "Search text", icon: Search },
+  web_fetch: { label: "Fetch URL", icon: Globe },
+  run_command: { label: "Run command", icon: SquareTerminal },
+  update_todos: { label: "Update checklist", icon: Check },
+};
+
+function toolTarget(tool: ToolCall) {
+  if (tool.name.startsWith("mcp__")) return tool.meta?.server ? `${tool.meta.server} · ${tool.meta.tool}` : tool.name.split("__").slice(1).join(" · ");
+  const args = tool.args || {};
+  return args.path || args.command || args.pattern || args.url || "";
+}
+
+function StatusPill({ tool }: { tool: ToolCall }) {
+  if (tool.status === "awaiting") {
+    return <span className="pill warn"><ShieldQuestion size={11} /> Waiting for approval</span>;
+  }
+  if (tool.status === "running") {
+    return <span className="pill info"><Loader2 size={11} className="spin" /> Running</span>;
+  }
+  if (tool.status === "error") {
+    return <span className="pill error"><AlertTriangle size={11} /> Failed</span>;
+  }
+  return <span className="pill ok"><Check size={11} /> Done</span>;
+}
+
+export function ToolCard({ tool }: { tool: ToolCall }) {
+  const { respond } = useStore();
+  const [open, setOpen] = useState(tool.status === "awaiting");
+  const isMcp = tool.name.startsWith("mcp__");
+  const meta = isMcp ? { label: "MCP tool", icon: Cable } : TOOL_META[tool.name] ?? { label: tool.name, icon: Play };
+  const Icon = meta.icon;
+  const diff = tool.meta?.before !== undefined && tool.meta?.after !== undefined ? diffLines(tool.meta.before, tool.meta.after) : null;
+
+  return (
+    <div className={`tool-card ${tool.status}`}>
+      <button className="tool-head" onClick={() => setOpen(!open)} type="button">
+        <span className="tool-icon"><Icon size={13} /></span>
+        <span className="tool-title">{meta.label}</span>
+        <span className="tool-target mono">{toolTarget(tool)}</span>
+        <span className="tool-spacer" />
+        <StatusPill tool={tool} />
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+
+      {tool.status === "awaiting" && (
+        <div className="approval">
+          <p>The agent wants to {meta.label.toLowerCase()} <code className="mono">{toolTarget(tool)}</code>.</p>
+          <div className="approval-actions">
+            <button className="btn primary sm" onClick={() => void respond(tool.id, "allow")} type="button">Approve</button>
+            <button className="btn ghost sm" onClick={() => void respond(tool.id, "always")} type="button">Always allow</button>
+            <button className="btn danger-ghost sm" onClick={() => void respond(tool.id, "deny")} type="button">Deny</button>
+          </div>
+        </div>
+      )}
+
+      {open && (
+        <div className="tool-body">
+          {diff && diff.length > 0 ? (
+            <div className="diff">
+              {diff.map((line, index) => (
+                <div key={index} className={`diff-line ${line.type}`}>
+                  <span className="diff-no">{line.type === "add" ? line.newNo : line.oldNo ?? ""}</span>
+                  <span className="diff-sign">{line.type === "add" ? "+" : line.type === "remove" ? "-" : " "}</span>
+                  <span className="diff-text">{line.text || " "}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <pre className="tool-output mono">{tool.output || tool.result || "No output yet."}</pre>
+          )}
+          {diff && tool.result && <p className="tool-result-note">{tool.result}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MessageFooter({ message }: { message: ChatMessage }) {
+  const { settings } = useStore();
+  const seconds = message.durationMs ? Math.max(1, Math.round(message.durationMs / 1000)) : null;
+  return (
+    <div className="msg-foot">
+      <span>{settings.provider.model}</span>
+      {message.route && (
+        <span
+          className="msg-route"
+          title={`FreeLLMAPI routed this reply${message.route.via ? ` via ${message.route.via}` : ""}${message.route.model ? ` · ${message.route.model}` : ""}`}
+        >
+          via {message.route.via || message.route.model}
+          {message.route.via && message.route.model ? ` · ${message.route.model}` : ""}
+        </span>
+      )}
+      {seconds && <span>{seconds}s</span>}
+      {message.usage && <span>{message.usage.total_tokens.toLocaleString()} tokens</span>}
+    </div>
+  );
+}
+
+export function Message({ message }: { message: ChatMessage }) {
+  const { running, active, checkpoints, retry, revert } = useStore();
+  const [showThinking, setShowThinking] = useState(false);
+  const isRunning = active ? !!running[active.id] : false;
+  const messages = active?.messages ?? [];
+  const index = messages.findIndex((item) => item.id === message.id);
+  const isLast = index === messages.length - 1;
+  // A turn's checkpoint is stamped when its run starts: after this message was created, before the next one.
+  const nextAt = messages[index + 1]?.createdAt ?? Infinity;
+  const turn = message.role === "assistant" ? checkpoints.find((item) => item.at >= message.createdAt && item.at < nextAt) : undefined;
+
+  const undo = () => {
+    if (!active || !turn) return;
+    const count = `${turn.files.length} file${turn.files.length === 1 ? "" : "s"}`;
+    const ok = window.confirm(
+      `Undo this turn's changes to ${count}?\n\nFiles it changed go back to how they were before the turn; files it created are deleted. ` +
+        "Edits made to those files since then are lost.",
+    );
+    if (ok) void revert(active.id, turn.turnId);
+  };
+
+  if (message.role === "user") {
+    return (
+      <div className="message user">
+        <div className="user-bubble">
+          {message.blocks.map((block, index) =>
+            block.kind === "text" ? <p key={index}>{block.text}</p> : null,
+          )}
+          {message.attachments && message.attachments.length > 0 && (
+            <div className="user-attachments">
+              {message.attachments.map((file) => (
+                <span key={file.path} className="attachment-chip"><FilePlus2 size={11} /> {file.name}</span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const hasContent = message.blocks.some((block) => (block.kind === "text" && block.text.trim()) || block.kind === "tools");
+
+  return (
+    <div className="message assistant">
+      <div className="assistant-rail">
+        <span className="assistant-avatar">G</span>
+      </div>
+      <div className="assistant-body">
+        {message.blocks.map((block, index) => {
+          if (block.kind === "reasoning") {
+            return (
+              <div key={index} className="reasoning">
+                <button className="reasoning-toggle" onClick={() => setShowThinking(!showThinking)} type="button">
+                  {showThinking ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Reasoning
+                </button>
+                {showThinking && <div className="reasoning-text">{block.text}</div>}
+              </div>
+            );
+          }
+          if (block.kind === "text") {
+            return block.text.trim() ? <Markdown key={index} text={block.text} /> : null;
+          }
+          return (
+            <div key={index} className="tool-group">
+              {block.tools.map((tool) => <ToolCard key={tool.id} tool={tool} />)}
+            </div>
+          );
+        })}
+
+        {!hasContent && isRunning && (
+          <div className="thinking">
+            <span className="thinking-dots"><i /><i /><i /></span>
+            Working…
+          </div>
+        )}
+
+        {message.error && (
+          <div className="error-block">
+            <AlertTriangle size={14} />
+            <div>
+              <strong>Request failed</strong>
+              <p>{message.error}</p>
+            </div>
+            {isLast && !isRunning && active && (
+              <button className="btn ghost sm" onClick={() => void retry(active.id)} type="button">
+                <RotateCcw size={12} /> Retry
+              </button>
+            )}
+          </div>
+        )}
+
+        {(message.usage || message.durationMs !== undefined) && <MessageFooter message={message} />}
+
+        {turn && !(isLast && isRunning) && (
+          <div className="msg-undo">
+            <span>Changed {turn.files.map((file) => file.path).join(", ")}</span>
+            <button className="btn ghost sm" onClick={undo} type="button">
+              <Undo2 size={12} /> Undo changes
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

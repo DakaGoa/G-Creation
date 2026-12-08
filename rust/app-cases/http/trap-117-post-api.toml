@@ -1,0 +1,16 @@
+[request]
+method = "POST"
+path = "/api/%E6%97%A5%E6%9C%AC%E8%AA%9E"
+body = '{"sessionId":"sess-message","text":"hello there"}'
+
+[request.headers]
+authorization = "Bearer record-token-0001"
+content-type = "application/json"
+
+[response]
+status = 404
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/api/pair"
+body = '{"code":"record01"}'
+
+[request.headers]
+content-type = "application/json"
+
+[response]
+status = 200
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

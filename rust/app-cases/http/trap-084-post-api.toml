@@ -1,0 +1,16 @@
+[request]
+method = "POST"
+path = "/api/%F0%9F%91%8D%F0%9F%8F%BD%20thumbs"
+body = "{}"
+
+[request.headers]
+authorization = "Bearer record-token-0001"
+content-type = "application/json"
+
+[response]
+status = 404
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

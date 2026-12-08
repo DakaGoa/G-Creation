@@ -1,0 +1,11 @@
+[request]
+method = "GET"
+path = "/styles.css"
+
+[response]
+status = 200
+
+[response.headers]
+cache-control = "public, max-age=60"
+content-type = "text/css; charset=utf-8"
+x-content-type-options = "nosniff"

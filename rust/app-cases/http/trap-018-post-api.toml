@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/api/%C4%B1l%C4%B1k%20%C4%B1rmak"
+body = '{"code":"WRONG123"}'
+
+[request.headers]
+content-type = "application/json"
+
+[response]
+status = 401
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

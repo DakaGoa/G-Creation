@@ -1,0 +1,14 @@
+[request]
+method = "DELETE"
+path = "/api/session/%E6%97%A5%E6%9C%AC%E8%AA%9E"
+
+[request.headers]
+authorization = "Bearer record-token-0001"
+
+[response]
+status = 200
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

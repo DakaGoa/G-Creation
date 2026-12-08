@@ -1,0 +1,22 @@
+{"method":"GET","path":"/api/health"}
+{"method":"POST","path":"/api/pair","headers":{"content-type":"application/json"},"body":"{\"code\":\"WRONG123\"}"}
+{"method":"POST","path":"/api/pair","headers":{"content-type":"application/json"},"body":"{\"code\":\"record01\"}"}
+{"method":"GET","path":"/api/bootstrap"}
+{"method":"GET","path":"/api/bootstrap","headers":{"authorization":"Bearer record-token-0001"}}
+{"method":"GET","path":"/api/projects","headers":{"authorization":"Bearer record-token-0001"}}
+{"method":"GET","path":"/api/session/sess-record","headers":{"authorization":"Bearer record-token-0001"}}
+{"method":"GET","path":"/api/session/sess-busy","headers":{"authorization":"Bearer record-token-0001"}}
+{"method":"GET","path":"/api/session/sess-missing","headers":{"authorization":"Bearer record-token-0001"}}
+{"method":"POST","path":"/api/message","headers":{"authorization":"Bearer record-token-0001","content-type":"application/json"},"body":"{}"}
+{"method":"POST","path":"/api/message","headers":{"authorization":"Bearer record-token-0001","content-type":"application/json"},"body":"{\"sessionId\":\"sess-missing\",\"text\":\"hi\"}"}
+{"method":"POST","path":"/api/message","headers":{"authorization":"Bearer record-token-0001","content-type":"application/json"},"body":"{\"sessionId\":\"sess-busy\",\"text\":\"hi\"}"}
+{"method":"POST","path":"/api/message","headers":{"authorization":"Bearer record-token-0001","content-type":"application/json"},"body":"{\"sessionId\":\"sess-message\",\"text\":\"hello there\"}"}
+{"method":"POST","path":"/api/respond","headers":{"authorization":"Bearer record-token-0001","content-type":"application/json"},"body":"{\"id\":\"call-1\",\"decision\":\"deny\"}"}
+{"method":"POST","path":"/api/respond","headers":{"authorization":"Bearer record-token-0001","content-type":"application/json"},"body":"{\"id\":\"call-2\",\"decision\":\"always\"}"}
+{"method":"POST","path":"/api/stop","headers":{"authorization":"Bearer record-token-0001","content-type":"application/json"},"body":"{\"sessionId\":\"sess-busy\"}"}
+{"method":"DELETE","path":"/api/session/sess-delete","headers":{"authorization":"Bearer record-token-0001"}}
+{"method":"GET","path":"/api/nope","headers":{"authorization":"Bearer record-token-0001"}}
+{"method":"POST","path":"/api/health"}
+{"method":"GET","path":"/"}
+{"method":"GET","path":"/styles.css"}
+{"method":"GET","path":"/missing.png"}

@@ -1,0 +1,14 @@
+[request]
+method = "DELETE"
+path = "/api/stra%C3%9Fe/sess-delete"
+
+[request.headers]
+authorization = "Bearer record-token-0001"
+
+[response]
+status = 404
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

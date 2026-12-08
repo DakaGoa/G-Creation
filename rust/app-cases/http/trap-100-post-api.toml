@@ -1,0 +1,16 @@
+[request]
+method = "POST"
+path = "/api/%C4%B0stanbul"
+body = '{"sessionId":"sess-missing","text":"hi"}'
+
+[request.headers]
+authorization = "Bearer record-token-0001"
+content-type = "application/json"
+
+[response]
+status = 404
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

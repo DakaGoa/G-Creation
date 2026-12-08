@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/api/stra%C3%9Fe"
+body = '{"code":"record01"}'
+
+[request.headers]
+content-type = "application/json"
+
+[response]
+status = 401
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

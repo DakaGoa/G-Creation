@@ -1,0 +1,14 @@
+[request]
+method = "GET"
+path = "/api/session/%F0%9F%91%A8%E2%80%8D%F0%9F%91%A9%E2%80%8D%F0%9F%91%A7%20family"
+
+[request.headers]
+authorization = "Bearer record-token-0001"
+
+[response]
+status = 404
+
+[response.headers]
+cache-control = "no-store"
+content-type = "application/json; charset=utf-8"
+x-content-type-options = "nosniff"

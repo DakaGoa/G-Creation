@@ -1,0 +1,215 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { checkpoint, clip, decodeEntities, git, gitDiff, gitInfo, htmlToText, readFile, revertCheckpoint, runCommand, safePath } from "../tools.js";
+
+let root;
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-tools-"));
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe("safePath", () => {
+  it("resolves inside the project", () => {
+    expect(safePath(root, "src/app.js")).toBe(path.join(root, "src", "app.js"));
+    expect(safePath(root, "./a/b.txt")).toBe(path.join(root, "a", "b.txt"));
+  });
+
+  it("refuses to escape the project", () => {
+    expect(() => safePath(root, "../secret.txt")).toThrow(/escapes the project/);
+    expect(() => safePath(root, "a/../../secret.txt")).toThrow(/escapes the project/);
+  });
+
+  it("treats a leading slash as project-relative, not absolute", () => {
+    expect(safePath(root, "/etc/passwd")).toBe(path.join(root, "etc", "passwd"));
+  });
+
+  it("allows the root itself", () => {
+    expect(safePath(root, ".")).toBe(path.resolve(root));
+  });
+});
+
+describe("clip", () => {
+  it("leaves short text alone", () => {
+    expect(clip("hello")).toBe("hello");
+  });
+
+  it("marks what it cut", () => {
+    const long = "x".repeat(70_000);
+    const clipped = clip(long);
+    expect(clipped.length).toBeLessThan(long.length);
+    expect(clipped.endsWith("… truncated")).toBe(true);
+  });
+
+  it("stringifies a non-string", () => {
+    expect(clip({ a: 1 })).toContain('"a"');
+  });
+});
+
+describe("decodeEntities", () => {
+  it("decodes the named and numeric forms", () => {
+    expect(decodeEntities("a &amp; b")).toBe("a & b");
+    expect(decodeEntities("&lt;div&gt;")).toBe("<div>");
+    expect(decodeEntities("&#65;&#x42;")).toBe("AB");
+  });
+
+  it("leaves an unknown entity alone", () => {
+    expect(decodeEntities("&nope;")).toBe("&nope;");
+  });
+});
+
+describe("htmlToText", () => {
+  it("drops scripts and styles instead of reading them out", () => {
+    const html = "<p>keep</p><script>alert(1)</script><style>p{color:red}</style>";
+    const { text } = htmlToText(html);
+    expect(text).toContain("keep");
+    expect(text).not.toContain("alert");
+    expect(text).not.toContain("color:red");
+  });
+
+  it("keeps line breaks for block elements", () => {
+    const { text } = htmlToText("<p>one</p><p>two</p>");
+    expect(text).toMatch(/one[\s\S]*two/);
+    expect(text.split("\n").filter(Boolean)).toEqual(["one", "two"]);
+  });
+
+  it("returns the page title next to the text", () => {
+    const { title, text } = htmlToText("<title>Hello &amp; welcome</title><p>body</p>");
+    expect(title).toBe("Hello & welcome");
+    expect(text).toBe("body");
+  });
+
+  it("does not read comments out as content", () => {
+    const { text } = htmlToText("<p>real</p><!-- hidden note -->");
+    expect(text).toBe("real");
+  });
+});
+
+describe("checkpoints", () => {
+  const dir = () => path.join(root, ".checkpoint");
+
+  it("restores a changed file", () => {
+    const file = path.join(root, "a.txt");
+    fs.writeFileSync(file, "before");
+    checkpoint(root, "a.txt", dir());
+    fs.writeFileSync(file, "after");
+
+    const result = revertCheckpoint(root, dir());
+    expect(result.ok).toBe(true);
+    expect(result.restored).toEqual(["a.txt"]);
+    expect(fs.readFileSync(file, "utf8")).toBe("before");
+  });
+
+  it("undoes a turn only once, so later edits are not overwritten by a second undo", () => {
+    const file = path.join(root, "a.txt");
+    fs.writeFileSync(file, "before");
+    checkpoint(root, "a.txt", dir());
+    fs.writeFileSync(file, "after");
+    revertCheckpoint(root, dir());
+    fs.writeFileSync(file, "edited since");
+
+    expect(revertCheckpoint(root, dir()).ok).toBe(false);
+    expect(fs.readFileSync(file, "utf8")).toBe("edited since");
+  });
+
+  it("removes a file the turn created", () => {
+    checkpoint(root, "new.txt", dir());
+    fs.writeFileSync(path.join(root, "new.txt"), "made by the agent");
+
+    const result = revertCheckpoint(root, dir());
+    expect(result.removed).toEqual(["new.txt"]);
+    expect(fs.existsSync(path.join(root, "new.txt"))).toBe(false);
+  });
+
+  it("keeps the first snapshot of a file, so a revert goes back to the turn's start", () => {
+    const file = path.join(root, "a.txt");
+    fs.writeFileSync(file, "original");
+    checkpoint(root, "a.txt", dir());
+    fs.writeFileSync(file, "edit one");
+    checkpoint(root, "a.txt", dir());
+    fs.writeFileSync(file, "edit two");
+
+    revertCheckpoint(root, dir());
+    expect(fs.readFileSync(file, "utf8")).toBe("original");
+  });
+
+  it("treats every spelling of a path as the same file", () => {
+    const file = path.join(root, "a.txt");
+    fs.writeFileSync(file, "original");
+    // A leading drive only means "absolute" on Windows; elsewhere safePath reads "/x" as project-relative.
+    const spellings = ["a.txt", "./a.txt", "sub/../a.txt", ...(process.platform === "win32" ? [file] : [])];
+    for (const [step, spelling] of spellings.entries()) {
+      checkpoint(root, spelling, dir());
+      fs.writeFileSync(file, `edit ${step}`);
+    }
+
+    const result = revertCheckpoint(root, dir());
+    expect(result.restored).toEqual(["a.txt"]);
+    expect(fs.readFileSync(file, "utf8")).toBe("original");
+  });
+
+  it("restores several files at once", () => {
+    fs.writeFileSync(path.join(root, "a.txt"), "a1");
+    fs.writeFileSync(path.join(root, "b.txt"), "b1");
+    checkpoint(root, "a.txt", dir());
+    checkpoint(root, "b.txt", dir());
+    fs.writeFileSync(path.join(root, "a.txt"), "a2");
+    fs.writeFileSync(path.join(root, "b.txt"), "b2");
+
+    const result = revertCheckpoint(root, dir());
+    expect(result.restored.sort()).toEqual(["a.txt", "b.txt"]);
+    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("a1");
+    expect(fs.readFileSync(path.join(root, "b.txt"), "utf8")).toBe("b1");
+  });
+
+  it("refuses a manifest that points outside the project", () => {
+    const bad = path.join(root, "bad");
+    fs.mkdirSync(bad, { recursive: true });
+    fs.writeFileSync(path.join(bad, "manifest.json"), JSON.stringify([{ path: "../outside.txt", created: false }]));
+    const outside = path.join(root, "..", "outside.txt");
+    fs.writeFileSync(outside, "untouched");
+
+    const result = revertCheckpoint(root, bad);
+    expect(result.restored).toEqual([]);
+    expect(fs.readFileSync(outside, "utf8")).toBe("untouched");
+  });
+
+  it("reports a missing checkpoint instead of throwing", () => {
+    const result = revertCheckpoint(root, path.join(root, "nothing-here"));
+    expect(result.ok).toBe(false);
+    expect(result.restored).toEqual([]);
+  });
+
+  it("does nothing without a directory", () => {
+    expect(checkpoint(root, "a.txt", null).saved).toBe(false);
+  });
+});
+
+describe("runCommand", () => {
+  it("kills the command when the run is stopped", async () => {
+    const controller = new AbortController();
+    const late = `"${process.execPath}" -e "setTimeout(() => require('fs').writeFileSync('late.txt', 'x'), 2000)"`;
+    const pending = runCommand(root, late, { timeoutMs: 60_000, signal: controller.signal });
+    setTimeout(() => controller.abort(), 300);
+
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    expect(result.output).toContain("[stopped]");
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    expect(fs.existsSync(path.join(root, "late.txt"))).toBe(false);
+  }, 15_000);
+});
+
+describe("readFile", () => {
+  it("returns the whole raw text alongside the numbered preview", () => {
+    fs.writeFileSync(path.join(root, "a.txt"), "one\ntwo\nthree");
+    const res = readFile(root, "a.txt", 1, 1);
+    expect(res.text).toBe("one\ntwo\nthree");
+    expect(res.lines).toBe(3);
+  });
+});
