@@ -25,6 +25,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - run: npx electron-builder --win nsis portable --publish always
+      # One target per step: two targets publishing at once each create their own draft release.
+      - run: npx electron-builder --win nsis --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: npx electron-builder --win portable --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
