@@ -33,6 +33,7 @@ The app is not code-signed yet, so Windows SmartScreen may warn you. Choose **Mo
 - **MCP servers.** Connect Model Context Protocol servers to give the agent more tools. Presets include
   21st.dev Magic for UI components.
 - **Themes.** Dark, light, and cream with an orange accent, or follow Windows. **Settings → Appearance**.
+- **Mods.** Make the app look like anything, even 3D. See [Mods](#mods) below.
 - **GitHub.** Sign in, clone repositories, pull and push.
 - **Images.** Paste or attach screenshots for models that can see.
 
@@ -42,9 +43,29 @@ The app is not code-signed yet, so Windows SmartScreen may warn you. Choose **Mo
 | **Trusted folders** | **Appearance** |
 | ![Settings, General page with a trusted folder](docs/screenshots/settings-trusted-folders.png) | ![Settings, Appearance page](docs/screenshots/settings-appearance-cream.png) |
 
+## Mods
+
+A mod changes how G-Creation looks. It is a folder in `%APPDATA%\G-Creation\mods` with a `mod.json` and up to two
+parts:
+
+- `theme.css` restyles the whole app.
+- `background.html` is a live scene behind the app: canvas, WebGL, three.js. It runs sandboxed, with no access to
+  the app, your files or commands, and gets the theme, the accent, the pointer and whether the agent is working.
+
+You don't have to write one yourself. In **Settings → Mods**, describe the look you want and press **Build with the
+agent**: it uses the built-in `g-creation-mods` skill and writes the mod into your mods folder. Turn mods on and off
+on the same page. Edits show up live while a mod is on. The app ships one example, **Nebula**: glass panels over a 3D
+galaxy that turns toward your pointer and speeds up while the agent works.
+
+| Nebula mod | Settings → Mods |
+| --- | --- |
+| ![Glass panels over a 3D galaxy](docs/screenshots/workspace-nebula.png) | ![Settings, Mods page](docs/screenshots/settings-mods.png) |
+
+A mod's styles can restyle anything, including the approval buttons, so only turn on mods you trust.
+
 ## Built-in skills
 
-G-Creation ships with skills from these open-source collections. Each skill folder keeps its license file, and
+G-Creation ships with its own `g-creation-mods` skill and with skills from these open-source collections. Each skill folder keeps its license file, and
 `THIRD_PARTY_NOTICES.md` in the app's `resources\skills` folder lists every source. The exact commits are pinned
 in [`skills/sources.json`](skills/sources.json).
 
@@ -126,3 +147,4 @@ Everything stays on your PC, in `%APPDATA%\G-Creation`:
 - `sessions\`: one file per conversation
 - `images\`: pasted images, stored once each
 - `checkpoints\`: the file copies that **Undo changes** uses
+- `mods\`: your mods

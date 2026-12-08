@@ -8,6 +8,7 @@ import { SessionView } from "@/components/Session";
 import { RightPanel } from "@/components/RightPanel";
 import { CommandPalette } from "@/components/CommandPalette";
 import { SettingsDialog } from "@/components/SettingsDialog";
+import { ModLayer } from "@/components/ModLayer";
 import type { GitStatus } from "@/types";
 
 function TabBar() {
@@ -173,6 +174,8 @@ export function App() {
   }
 
   return (
+    <>
+    <ModLayer />
     <div className="app">
       <TitleBar />
       <div className="app-body">
@@ -190,5 +193,6 @@ export function App() {
       <SettingsDialog />
       <Toasts />
     </div>
+    </>
   );
 }

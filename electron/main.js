@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, safeStorage, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,7 @@ import { RemoteServer } from "./remote.js";
 import * as skills from "./skills.js";
 import * as github from "./github.js";
 import { startUpdates } from "./updates.js";
+import * as mods from "./mods.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const devUrl = process.env.GC_DEV_URL;
@@ -136,9 +137,38 @@ function createWindow() {
 app.setName("G-Creation");
 if (process.platform === "win32") app.setAppUserModelId("com.gcreation.desktop");
 
+// Mod files load from gc-mod://; "standard" makes relative URLs inside a mod resolve, CORS lets its sandboxed scene import modules.
+protocol.registerSchemesAsPrivileged([
+  { scheme: mods.SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+]);
+
+const modsDir = () => path.join(app.getPath("userData"), "mods");
+/** Mods shipped with the app: resources/mods when installed, mods/ from source. */
+const builtinModsDir = () => (app.isPackaged ? path.join(process.resourcesPath, "mods") : path.join(__dirname, "..", "mods"));
+/** The agent may always work in the mods folder, so it can build mods; writes there still ask for approval. */
+const agentFolders = (trusted) => [...(trusted || []), modsDir()];
+
+function serveMods() {
+  fs.mkdirSync(modsDir(), { recursive: true });
+  protocol.handle(mods.SCHEME, async (request) => {
+    const file = mods.resolveUrl(request.url, { builtin: builtinModsDir(), user: modsDir() });
+    if (!file) return new Response("Not found", { status: 404 });
+    try {
+      const body = await fs.promises.readFile(file);
+      return new Response(body, {
+        headers: { "content-type": mods.mimeType(file), "cache-control": "no-store", "access-control-allow-origin": "*" },
+      });
+    } catch {
+      return new Response("Not found", { status: 404 });
+    }
+  });
+  mods.watch(modsDir(), (files) => win?.webContents.send("mods:changed", files));
+}
+
 app.whenReady().then(() => {
   store.load();
-  tools.setTrustedFolders(store.getState().settings.trustedFolders);
+  tools.setTrustedFolders(agentFolders(store.getState().settings.trustedFolders));
+  serveMods();
   remote = createRemote();
   createWindow();
   void mcp.startAll();
@@ -249,9 +279,14 @@ ipcMain.handle("settings:set", (_event, patch) => {
 
 function setTrusted(list) {
   store.setSettings({ trustedFolders: list });
-  tools.setTrustedFolders(list);
+  tools.setTrustedFolders(agentFolders(list));
   return publicSettings();
 }
+
+/* --------------------------------- mods -------------------------------- */
+
+ipcMain.handle("mods:list", () => mods.scan({ builtinDir: builtinModsDir(), userDir: modsDir() }));
+ipcMain.handle("mods:folder", () => modsDir());
 
 /** The user picks a folder on this PC; the agent may then work there too. */
 ipcMain.handle("settings:addTrustedFolder", async () => {

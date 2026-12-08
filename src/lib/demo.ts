@@ -432,6 +432,26 @@ export const demoBridge: Bridge = {
     install: async () => false,
     onStatus: () => () => {},
   },
+  mods: {
+    // The dev server serves the repo, so the demo loads the built-in example straight from mods/.
+    list: async () => [
+      {
+        id: "builtin:nebula",
+        folder: "nebula",
+        scope: "builtin",
+        dir: "/demo/resources/mods/nebula",
+        url: "/mods/nebula/",
+        name: "Nebula",
+        description: "Glass panels over a 3D galaxy that turns toward your pointer and speeds up while the agent works.",
+        version: "1.0.0",
+        author: "G-Creation",
+        css: "theme.css",
+        background: "background.html",
+      },
+    ],
+    folder: async () => "/demo/mods",
+    onChange: () => () => {},
+  },
   remote: {
     state: async () => ({ enabled: true, running: true, port: 4317, code: "G7K2QX", urls: ["http://192.168.1.24:4317"], lan: ["http://192.168.1.24:4317"], tailscale: "", allowLan: true, clients: 1, error: null, version: "1.0.0" }),
     set: async (patch) => ({ enabled: patch.enabled ?? true, running: patch.enabled ?? true, port: patch.port ?? 4317, code: "G7K2QX", urls: ["http://192.168.1.24:4317"], lan: ["http://192.168.1.24:4317"], tailscale: "", allowLan: true, clients: 1, error: null, version: "1.0.0" }),

@@ -1,5 +1,6 @@
 /**
- * Downloads the skills G-Creation ships with into bundled-skills/, at the commits pinned in skills/sources.json.
+ * Fills bundled-skills/ with the skills G-Creation ships with: its own from skills/<name>/, and third-party ones
+ * downloaded at the commits pinned in skills/sources.json.
  * Each repo is fetched shallow and sparse (only the listed folders and its license file), so big skill
  * collections cost a few seconds. The installer packs bundled-skills/ as resources/skills.
  *
@@ -44,6 +45,13 @@ function expand(base, pattern) {
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 const notices = [];
+
+// G-Creation's own skills live next to sources.json as skills/<name>/SKILL.md. Copied first, so they keep their names.
+const own = fs
+  .readdirSync(path.join(root, "skills"), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(root, "skills", entry.name, "SKILL.md")));
+for (const entry of own) copyDir(path.join(root, "skills", entry.name), path.join(out, entry.name));
+console.log(`G-Creation … ${own.length} skill${own.length === 1 ? "" : "s"}`);
 
 for (const source of sources) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "gc-skills-"));
@@ -103,4 +111,4 @@ fs.writeFileSync(
   ].join("\n"),
   "utf8",
 );
-console.log(`\n${notices.length} skills in ${path.relative(root, out)}`);
+console.log(`\n${own.length + notices.length} skills in ${path.relative(root, out)}`);

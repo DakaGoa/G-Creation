@@ -139,7 +139,13 @@ kbd {
 
 /* ============================== layout ============================== */
 
-.app { display: flex; flex-direction: column; height: 100%; }
+.app { display: flex; flex-direction: column; height: 100%; position: relative; z-index: 1; }
+
+/* A mod's scene sits behind the interface; the mod's CSS makes the panels see-through. */
+.mod-scene {
+  position: fixed; inset: 0; z-index: 0; display: block;
+  width: 100%; height: 100%; border: 0; pointer-events: none;
+}
 .app-body { display: flex; flex: 1; min-height: 0; }
 .workspace { display: flex; flex-direction: column; flex: 1; min-width: 0; background: var(--bg); }
 .workspace-content { flex: 1; min-height: 0; position: relative; }
@@ -1395,6 +1401,16 @@ input[type="range"] { width: 220px; accent-color: var(--accent); }
   background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius-sm); outline: none;
 }
 .skill-filter::placeholder { color: var(--text-faint); }
+
+.mod-build {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 14px; padding: 6px 6px 6px 12px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); color: var(--accent);
+}
+.mod-build:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mod-build input { flex: 1; min-width: 0; background: none; border: 0; outline: none; font-size: 12.8px; color: var(--text); }
+.mod-build input::placeholder { color: var(--text-faint); }
+.mod-build .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.mod-error { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--error); }
 .skill-filter:focus { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
 
 /* ============================ provider gateway ============================ */

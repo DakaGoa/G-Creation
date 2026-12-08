@@ -63,6 +63,16 @@ const api = {
     remove: (payload) => ipcRenderer.invoke("skills:remove", payload),
   },
 
+  mods: {
+    list: () => ipcRenderer.invoke("mods:list"),
+    folder: () => ipcRenderer.invoke("mods:folder"),
+    onChange: (handler) => {
+      const listener = (_e, files) => handler(files);
+      ipcRenderer.on("mods:changed", listener);
+      return () => ipcRenderer.removeListener("mods:changed", listener);
+    },
+  },
+
   remote: {
     state: () => ipcRenderer.invoke("remote:state"),
     set: (patch) => ipcRenderer.invoke("remote:set", patch),

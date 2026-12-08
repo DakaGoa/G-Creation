@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  Cable, Check, Cpu, FolderPlus, GitBranch, Info, Keyboard, Palette, Plug, RefreshCw, Server, ShieldCheck, Smartphone, Sparkles, Trash2, X, Zap,
+  Cable, Check, Cpu, FolderPlus, GitBranch, Info, Keyboard, Palette, Plug, RefreshCw, Server, ShieldCheck, Smartphone, Sparkles, Trash2, Wand2, X, Zap,
 } from "lucide-react";
 import type { CustomModel, CustomProvider } from "@/types";
 import { useStore } from "@/state/store";
@@ -9,10 +9,12 @@ import { McpSettings } from "@/components/McpSettings";
 import { GitHubSettings } from "@/components/GitHubSettings";
 import { RemoteSettings } from "@/components/RemoteSettings";
 import { SkillsSettings } from "@/components/SkillsSettings";
+import { ModsSettings } from "@/components/ModsSettings";
 
 const SECTIONS = [
   { id: "general", label: "General", icon: ShieldCheck },
   { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "mods", label: "Mods", icon: Wand2 },
   { id: "models", label: "Models", icon: Cpu },
   { id: "github", label: "GitHub", icon: GitBranch },
   { id: "remote", label: "Remote access", icon: Smartphone },
@@ -642,6 +644,7 @@ export function SettingsDialog() {
 
           {settingsSection === "mcp" && <McpSettings />}
           {settingsSection === "skills" && <SkillsSettings />}
+          {settingsSection === "mods" && <ModsSettings />}
 
           {settingsSection === "shortcuts" && (
             <section className="settings-page">

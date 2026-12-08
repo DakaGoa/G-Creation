@@ -46,6 +46,8 @@ export type Settings = {
   disabledSkills?: string[];
   /** Folders outside the project that the agent may also read and edit. */
   trustedFolders?: string[];
+  /** Ids of the mods that are on, in the order their styles apply. */
+  mods?: string[];
 };
 
 export type Project = {
@@ -162,6 +164,25 @@ export type Skill = {
   files: { name: string; path: string; size: number }[];
   lines: number;
   enabled: boolean;
+};
+
+/** A look for the whole app: CSS over the interface, and/or a sandboxed scene behind it. */
+export type Mod = {
+  id: string;
+  folder: string;
+  scope: "builtin" | "user";
+  dir: string;
+  /** Base URL the mod's files load from, ending in "/". */
+  url: string;
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  /** Stylesheet file inside the mod, or null. */
+  css: string | null;
+  /** Scene page inside the mod, or null. */
+  background: string | null;
+  error?: string;
 };
 
 export type RemoteState = {
@@ -317,6 +338,13 @@ export type Bridge = {
     create: (payload: { root: string; name: string; description?: string; body?: string }) => Promise<Skill[]>;
     toggle: (payload: { root: string; id: string; enabled: boolean }) => Promise<Skill[]>;
     remove: (payload: { root: string; id: string }) => Promise<Skill[]>;
+  };
+  mods: {
+    list: () => Promise<Mod[]>;
+    /** The user's mods folder; the agent may always write there. */
+    folder: () => Promise<string>;
+    /** Called with the changed paths (relative to the mods folder) after edits settle. */
+    onChange: (handler: (files: string[]) => void) => () => void;
   };
   remote: {
     state: () => Promise<RemoteState>;
