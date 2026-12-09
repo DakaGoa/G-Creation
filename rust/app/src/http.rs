@@ -6,12 +6,12 @@
 
 use std::sync::Arc;
 
+use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::Router;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::assets;
 use crate::core::{js_trim, phone_session, title_from};
@@ -328,10 +328,7 @@ async fn route(core: Arc<MemoryCore>, req: Request) -> Result<Response, HttpErro
                 })
             })
             .collect::<Vec<_>>();
-        return Ok(send_json(
-            StatusCode::OK,
-            &json!({ "projects": projects }),
-        ));
+        return Ok(send_json(StatusCode::OK, &json!({ "projects": projects })));
     }
 
     if path.starts_with("/api/") {
@@ -363,17 +360,11 @@ impl From<MessageError> for HttpError {
     }
 }
 
-async fn send_message(
-    core: &MemoryCore,
-    session_id: &str,
-    text: &str,
-) -> Result<Value, HttpError> {
+async fn send_message(core: &MemoryCore, session_id: &str, text: &str) -> Result<Value, HttpError> {
     if core.session(session_id).is_none() {
-        return Err(MessageError::Status(
-            StatusCode::NOT_FOUND,
-            "That session no longer exists.",
-        )
-        .into());
+        return Err(
+            MessageError::Status(StatusCode::NOT_FOUND, "That session no longer exists.").into(),
+        );
     }
     let trimmed = js_trim(text).to_string();
     if trimmed.is_empty() {
@@ -436,11 +427,9 @@ async fn send_message(
         next["updatedAt"] = Value::Number(now.into());
         next
     }) else {
-        return Err(MessageError::Status(
-            StatusCode::NOT_FOUND,
-            "That session no longer exists.",
-        )
-        .into());
+        return Err(
+            MessageError::Status(StatusCode::NOT_FOUND, "That session no longer exists.").into(),
+        );
     };
 
     core.on_session(next.clone());
@@ -488,8 +477,8 @@ fn serve_static(path: &str) -> Response {
 
 fn sse_response(core: &MemoryCore) -> Response {
     use axum::response::sse::{Event, KeepAlive, Sse};
-    use tokio_stream::wrappers::BroadcastStream;
     use tokio_stream::StreamExt;
+    use tokio_stream::wrappers::BroadcastStream;
 
     let ready = tokio_stream::once(Ok::<_, std::convert::Infallible>(
         Event::default()

@@ -135,6 +135,7 @@ const store: { sessions: Session[]; settings: Settings; projects: Project[] } = 
     density: "comfortable",
     autoAccept: false,
     showRightPanel: true,
+    notificationSound: "none",
     provider: { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
     providerHasKey: true,
     recentModels: ["gpt-4o-mini"],

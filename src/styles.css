@@ -44,6 +44,7 @@
 }
 
 [data-theme="light"],
+[data-theme="paper"],
 [data-theme="cream"] { color-scheme: light; }
 
 [data-theme="light"] {
@@ -64,6 +65,65 @@
   --accent-contrast: #ffffff;
   --shadow: 0 18px 48px rgba(30, 28, 45, 0.14), 0 2px 8px rgba(30, 28, 45, 0.08);
   --shadow-soft: 0 8px 24px rgba(30, 28, 45, 0.08);
+}
+
+/* Paper: a cool, high-contrast light theme for daylight work. */
+[data-theme="paper"] {
+  --bg: #f4f5f7;
+  --bg-elevated: #ffffff;
+  --panel: #fafbfc;
+  --panel-2: #ffffff;
+  --panel-3: #eef0f3;
+  --hover: rgba(16, 22, 34, 0.045);
+  --active: rgba(16, 22, 34, 0.08);
+  --border: rgba(16, 22, 34, 0.11);
+  --border-strong: rgba(16, 22, 34, 0.2);
+  --text: #14161a;
+  --text-soft: #3d434e;
+  --text-muted: #666e7b;
+  --text-faint: #8b929e;
+  --accent-soft: rgba(139, 124, 255, 0.12);
+  --accent-contrast: #ffffff;
+  --shadow: 0 18px 48px rgba(20, 26, 40, 0.13), 0 2px 8px rgba(20, 26, 40, 0.07);
+  --shadow-soft: 0 8px 24px rgba(20, 26, 40, 0.07);
+}
+
+/* Nebula: deep indigo dark, paired with the violet accent. */
+[data-theme="nebula"] {
+  --bg: #0a0817;
+  --bg-elevated: #130f26;
+  --panel: #0f0b1f;
+  --panel-2: #16112b;
+  --panel-3: #1d1836;
+  --hover: rgba(168, 150, 255, 0.07);
+  --active: rgba(168, 150, 255, 0.11);
+  --border: rgba(168, 150, 255, 0.14);
+  --border-strong: rgba(168, 150, 255, 0.24);
+  --text: #ece9fb;
+  --text-soft: #bcb6de;
+  --text-muted: #928cba;
+  --text-faint: #6b6590;
+  --shadow: 0 18px 48px rgba(4, 2, 16, 0.6), 0 2px 8px rgba(4, 2, 16, 0.45);
+  --shadow-soft: 0 8px 24px rgba(4, 2, 16, 0.38);
+}
+
+/* Solar: warm sepia dark, paired with the amber accent. */
+[data-theme="solar"] {
+  --bg: #17120c;
+  --bg-elevated: #221a10;
+  --panel: #1b150e;
+  --panel-2: #251c12;
+  --panel-3: #2e2417;
+  --hover: rgba(240, 200, 140, 0.06);
+  --active: rgba(240, 200, 140, 0.1);
+  --border: rgba(240, 200, 140, 0.12);
+  --border-strong: rgba(240, 200, 140, 0.22);
+  --text: #f3e8d6;
+  --text-soft: #cfbfa5;
+  --text-muted: #a3917a;
+  --text-faint: #7c6b55;
+  --shadow: 0 18px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-soft: 0 8px 24px rgba(0, 0, 0, 0.34);
 }
 
 /* Cream: a warm light theme, paired with the orange accent. */
@@ -93,6 +153,7 @@
 [data-accent="orange"] { --accent: #fb8a3c; --accent-soft: rgba(251, 138, 60, 0.14); --accent-line: rgba(251, 138, 60, 0.36); --accent-2: #fbbf24; --accent-contrast: #1c0b02; }
 /* On light backgrounds a deeper orange keeps text and white button labels readable. */
 [data-theme="light"][data-accent="orange"],
+[data-theme="paper"][data-accent="orange"],
 [data-theme="cream"][data-accent="orange"] { --accent: #c2410c; --accent-soft: rgba(234, 88, 12, 0.12); --accent-line: rgba(194, 65, 12, 0.34); --accent-2: #d97706; --accent-contrast: #ffffff; }
 
 [data-density="compact"] { --row-height: 42px; --pad: 14px; }
@@ -830,6 +891,7 @@ button.meta-chip:hover { color: var(--text-soft); border-color: var(--border-str
   font-size: 10.5px; color: var(--text-faint); text-transform: lowercase; letter-spacing: 0.03em;
 }
 [data-theme="light"] .code-head,
+[data-theme="paper"] .code-head,
 [data-theme="cream"] .code-head { background: rgba(0,0,0,0.03); }
 .code-head button { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--text-faint); }
 .code-head button:hover { color: var(--text); }
@@ -868,6 +930,7 @@ button.meta-chip:hover { color: var(--text-soft); border-color: var(--border-str
 .tool-head > svg { color: var(--text-faint); }
 .tool-body { border-top: 1px solid var(--border); padding: 8px 10px 10px; background: rgba(0,0,0,0.12); }
 [data-theme="light"] .tool-body,
+[data-theme="paper"] .tool-body,
 [data-theme="cream"] .tool-body { background: rgba(0,0,0,0.02); }
 .tool-output {
   margin: 0; max-height: 260px; overflow: auto;
@@ -1255,6 +1318,7 @@ input[type="range"] { width: 220px; accent-color: var(--accent); }
 ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.09); border-radius: 999px; border: 3px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.16); background-clip: content-box; }
 [data-theme="light"] ::-webkit-scrollbar-thumb,
+[data-theme="paper"] ::-webkit-scrollbar-thumb,
 [data-theme="cream"] ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.14); background-clip: content-box; }
 
 /* ============================== responsive ============================== */

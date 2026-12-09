@@ -148,3 +148,38 @@ Consequences: auth is still exercised (wrong code, missing token, valid token), 
 random ids and timestamps become recorded noise. Provider "not ready" 409 and create-session
 without a project are covered by Rust unit tests instead, because one server instance must
 keep one constant provider state.
+
+## ADR-010: The HTTP surface is hand-written, not `app wire`d
+
+Status: accepted (2026-12-04)
+
+Context: `bridge . electron/` keeps `RemoteServer` and `McpManager` in JavaScript, because
+`bridge` cannot port a class with sockets and process handles. So no unit crate exists for
+the remote routes, and `app wire` has nothing to wire. Also, wall-clock values cannot be
+"recorded noise" for a wave-0 server that has no store yet.
+
+Decision: `rust/app/src/http.rs` implements the whole remote surface by hand, in one axum
+fallback handler, reproducing `remote.js`'s route order, percent-decoding and static
+fallback. The state it reads sits behind `MemoryCore` (`src/memory.rs`), seeded to the
+recording (ADR-009). `app replay --build` is still the gate, and the fallback/proxy path
+stays in `src/original.rs` but is no longer routable.
+
+Consequences: replay proves the surface byte-for-byte. Wave 3 must replace `MemoryCore`
+with the real store and agent behind the same methods; until then the seeded sessions are
+test state, not production data.
+
+## ADR-011: `MemoryCore` is the seam for state
+
+Status: accepted (2026-12-04)
+
+Context: the original server reads settings, projects, sessions and run state through the
+`core` object `main.js` passes in. That object is the only coupling between HTTP and the
+rest of the app.
+
+Decision: the Rust port has one `MemoryCore` with that same method set
+(`settings`, `projects`, `sessions`, `session`, `save_session`, `delete_session`,
+`is_running`, `provider_ready`, `set_auto_accept`, `respond`, `stop_agent`,
+`start_agent`, `on_session`). Later waves swap the implementation, not the HTTP layer.
+
+Consequences: the seam is explicit and testable. Seeded data must go when the real `Store`
+arrives; replay cases keep the seeded shape as their fixture.

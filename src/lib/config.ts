@@ -1,5 +1,6 @@
 import type { Bridge, Settings } from "@/types";
 
+/** Default settings for the app. */
 export const DEFAULT_SETTINGS: Settings = {
   theme: "dark",
   accent: "violet",
@@ -7,6 +8,7 @@ export const DEFAULT_SETTINGS: Settings = {
   density: "comfortable",
   autoAccept: false,
   showRightPanel: true,
+  notificationSound: "none",
   provider: { id: "freellmapi", label: "FreeLLMAPI", baseUrl: "http://127.0.0.1:31415/v1", model: "auto" },
   providerHasKey: false,
   recentModels: [],
@@ -15,8 +17,10 @@ export const DEFAULT_SETTINGS: Settings = {
   lastProject: null,
 };
 
+/** FreeLLMAPI default port. */
 export const FREELMAPI_DEFAULT_PORT = 31415;
 
+/** Provider presets loaded by the app. */
 export const PROVIDER_PRESETS = [
   {
     id: "freellmapi",
@@ -57,6 +61,7 @@ export const PROVIDER_PRESETS = [
   { id: "freebuff", label: "Freebuff", baseUrl: "https://freebuff.com/api/v1/paid", model: "gpt-4o", note: "OpenAI-compatible" },
 ];
 
+/** Accent colors paired with themes. */
 export const ACCENTS: Record<Settings["accent"], { name: string; value: string; soft: string }> = {
   violet: { name: "Violet", value: "#8b7cff", soft: "rgba(139,124,255,0.14)" },
   emerald: { name: "Emerald", value: "#34d399", soft: "rgba(52,211,153,0.14)" },
@@ -66,6 +71,7 @@ export const ACCENTS: Record<Settings["accent"], { name: string; value: string; 
   orange: { name: "Orange", value: "#ea6a1a", soft: "rgba(234,106,26,0.14)" },
 };
 
+/** Example prompts shown in the UI. */
 export const examplePrompts = [
   "Explain the architecture of this project",
   "Fix the failing build and explain the cause",
@@ -73,13 +79,16 @@ export const examplePrompts = [
   "Where are API keys handled?",
 ];
 
-export function platformShortcut(platform: string) {
-  return platform === "darwin" ? "⌘" : "Ctrl";
+/** "1 message" / "0 messages" — counts read wrong without this. */
+export function plural(count: number, word: string, suffix = "s") {
+  return `${count} ${word}${count === 1 ? "" : suffix}`;
 }
 
+/** Whether running in desktop Freebuff. */
+export const isDesktop = typeof window !== "undefined" && !!window.gcreation;
+
+/** Get the G-Creation bridge object. */
 export function getBridge(): Bridge {
   if (!window.gcreation) throw new Error("G-Creation bridge unavailable");
   return window.gcreation;
 }
-
-export const isDesktop = typeof window !== "undefined" && !!window.gcreation;

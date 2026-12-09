@@ -26,12 +26,13 @@ export type CustomModel = {
 };
 
 export type Settings = {
-  theme: "dark" | "light" | "cream" | "system";
+  theme: "dark" | "light" | "paper" | "cream" | "nebula" | "solar" | "system";
   accent: "violet" | "emerald" | "amber" | "sky" | "rose" | "orange";
   fontSize: number;
   density: "comfortable" | "compact";
   autoAccept: boolean;
   showRightPanel: boolean;
+  notificationSound: "none" | "finish" | "need-attention";
   provider: Provider;
   providerHasKey: boolean;
   /** Provider ids with an encrypted key already stored. */

@@ -1,6 +1,6 @@
 # App replay
 
-Build: `rust/app/target/debug/remote-original.exe`
+Build: `rust/app/target/debug/remote-original`
 
 Passed: 211/211
 

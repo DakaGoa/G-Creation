@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ArrowUpRight, Clock3, Folder, FolderPlus, GitBranch, Sparkles, X } from "lucide-react";
 import { useStore } from "@/state/store";
 import { Composer } from "@/components/Composer";
-import { examplePrompts } from "@/lib/config";
+import { examplePrompts, plural } from "@/lib/config";
 
 export function Home() {
   const { projects, sessions, order, openSession, addProject, removeProject, createSession, send, settings, info } = useStore();
@@ -74,7 +74,7 @@ export function Home() {
                 </button>
                 <div className="project-card-foot">
                   <span className="muted">
-                    {order.map((id) => sessions[id]).filter((s) => s?.projectId === item.id).length || 0} sessions
+                    {plural(order.map((id) => sessions[id]).filter((s) => s?.projectId === item.id).length || 0, "session")}
                   </span>
                   {pendingDelete === item.id ? (
                     <span className="confirm">
@@ -119,7 +119,7 @@ export function Home() {
                   <span className="recent-main">
                     <span className="recent-title">{session.title}</span>
                     <span className="recent-meta">
-                      {projects.find((p) => p.id === session.projectId)?.name ?? "Project"} · {session.messages.length} messages
+                      {projects.find((p) => p.id === session.projectId)?.name ?? "Project"} · {plural(session.messages.length, "message")}
                     </span>
                   </span>
                   <span className="recent-time">{new Date(session.updatedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>

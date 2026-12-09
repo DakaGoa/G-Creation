@@ -16,13 +16,14 @@ pub fn is_js_space(c: char) -> bool {
             | '\u{0020}'
             | '\u{00A0}'
             | '\u{1680}'
-            | '\u{2000}'..='\u{200A}'
-            | '\u{2028}'
-            | '\u{2029}'
-            | '\u{202F}'
-            | '\u{205F}'
-            | '\u{3000}'
-            | '\u{FEFF}'
+            | '\u{2000}'
+            ..='\u{200A}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202F}'
+                | '\u{205F}'
+                | '\u{3000}'
+                | '\u{FEFF}'
     )
 }
 
@@ -76,13 +77,46 @@ fn array_of(value: Option<&Value>) -> Value {
 /// `phoneSession`: the compact shape sent to the phone.
 pub fn phone_session(session: &Value) -> Value {
     let mut out = Map::new();
-    put(&mut out, "id", session.get("id").cloned().unwrap_or(Value::Null));
-    put(&mut out, "title", session.get("title").cloned().unwrap_or(Value::Null));
-    put(&mut out, "projectId", session.get("projectId").cloned().unwrap_or(Value::Null));
-    put(&mut out, "projectPath", session.get("projectPath").cloned().unwrap_or(Value::Null));
-    put(&mut out, "createdAt", session.get("createdAt").cloned().unwrap_or(Value::Null));
-    put(&mut out, "updatedAt", session.get("updatedAt").cloned().unwrap_or(Value::Null));
-    put(&mut out, "pinned", Value::Bool(session.get("pinned").and_then(Value::as_bool).unwrap_or(false)));
+    put(
+        &mut out,
+        "id",
+        session.get("id").cloned().unwrap_or(Value::Null),
+    );
+    put(
+        &mut out,
+        "title",
+        session.get("title").cloned().unwrap_or(Value::Null),
+    );
+    put(
+        &mut out,
+        "projectId",
+        session.get("projectId").cloned().unwrap_or(Value::Null),
+    );
+    put(
+        &mut out,
+        "projectPath",
+        session.get("projectPath").cloned().unwrap_or(Value::Null),
+    );
+    put(
+        &mut out,
+        "createdAt",
+        session.get("createdAt").cloned().unwrap_or(Value::Null),
+    );
+    put(
+        &mut out,
+        "updatedAt",
+        session.get("updatedAt").cloned().unwrap_or(Value::Null),
+    );
+    put(
+        &mut out,
+        "pinned",
+        Value::Bool(
+            session
+                .get("pinned")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        ),
+    );
     put(
         &mut out,
         "model",
@@ -104,10 +138,22 @@ pub fn phone_session(session: &Value) -> Value {
 
 fn phone_message(message: &Value) -> Value {
     let mut out = Map::new();
-    put(&mut out, "id", message.get("id").cloned().unwrap_or(Value::Null));
-    put(&mut out, "role", message.get("role").cloned().unwrap_or(Value::Null));
+    put(
+        &mut out,
+        "id",
+        message.get("id").cloned().unwrap_or(Value::Null),
+    );
+    put(
+        &mut out,
+        "role",
+        message.get("role").cloned().unwrap_or(Value::Null),
+    );
     put(&mut out, "blocks", array_of(message.get("blocks")));
-    put(&mut out, "createdAt", message.get("createdAt").cloned().unwrap_or(Value::Null));
+    put(
+        &mut out,
+        "createdAt",
+        message.get("createdAt").cloned().unwrap_or(Value::Null),
+    );
     for key in ["usage", "route", "durationMs", "error"] {
         if let Some(value) = message.get(key)
             && !value.is_null()

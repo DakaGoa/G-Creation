@@ -4,6 +4,7 @@ import {
   Pin, PinOff, Plus, Search, Settings, Trash2,
 } from "lucide-react";
 import { useStore } from "@/state/store";
+import { plural } from "@/lib/config";
 import type { Session } from "@/types";
 
 function relative(timestamp: number) {
@@ -258,7 +259,7 @@ export function Sidebar() {
           {query.trim() && contentHits[session.id] ? (
             <span className="session-sub" title={contentHits[session.id]}>…{contentHits[session.id].trim()}…</span>
           ) : (
-            <span className="session-sub">{session.messages.length ? `${session.messages.length} messages` : "Empty"} · {relative(session.updatedAt)}</span>
+            <span className="session-sub">{session.messages.length ? plural(session.messages.length, "message") : "Empty"} · {relative(session.updatedAt)}</span>
           )}
         </div>
         {rowActions(session)}

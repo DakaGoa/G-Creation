@@ -10,6 +10,7 @@ import { CommandPalette } from "@/components/CommandPalette";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { ModLayer } from "@/components/ModLayer";
 import type { GitStatus } from "@/types";
+import { plural } from "@/lib/config";
 
 function TabBar() {
   const { tabs, sessions, activeId, openSession, closeTab, goHome, createSession, projects, settings } = useStore();
@@ -88,7 +89,7 @@ function StatusBar() {
       <div className="status-right">
         {isRunning && <span className="working"><Loader2 size={11} className="spin" /> Agent working</span>}
         <span className="mono">{settings.provider.model}</span>
-        <span className="muted">{active ? `${active.messages.length} messages` : "Home"}</span>
+        <span className="muted">{active ? plural(active.messages.length, "message") : "Home"}</span>
         <span className="muted">v{info?.version ?? "1.0.0"}</span>
       </div>
     </footer>

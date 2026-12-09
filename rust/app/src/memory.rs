@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use crate::core::{now_ms, phone_session};
@@ -27,7 +27,9 @@ pub struct MemoryCore {
 /// A poisoned lock still holds good data: the values are plain JSON, so take them
 /// back rather than dropping the write on the floor.
 fn lock<T>(guard: &Mutex<T>) -> MutexGuard<'_, T> {
-    guard.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    guard
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn fixture_root() -> String {
@@ -294,7 +296,10 @@ mod tests {
     fn changing_a_deleted_session_does_not_bring_it_back() {
         let core = MemoryCore::new();
         core.delete_session("sess-delete");
-        assert!(core.change_session("sess-delete", |_| json!({ "id": "sess-delete" })).is_none());
+        assert!(
+            core.change_session("sess-delete", |_| json!({ "id": "sess-delete" }))
+                .is_none()
+        );
         assert!(core.session("sess-delete").is_none());
     }
 
@@ -317,6 +322,9 @@ mod tests {
         let core = MemoryCore::new();
         let mut events = core.subscribe();
         core.delete_session("sess-delete");
-        assert_eq!(events.recv().await.expect("one payload")["kind"], "sessions");
+        assert_eq!(
+            events.recv().await.expect("one payload")["kind"],
+            "sessions"
+        );
     }
 }

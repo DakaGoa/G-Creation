@@ -4,7 +4,7 @@ Read this first; it indexes the port and never copies the other files.
 
 - Goal: a standalone Rust desktop app that does everything G-Creation does today, with the
   Electron build kept as reference until the user switches (ADR-006).
-- Decisions: `DECISIONS.md` (ADR-001…009). Vocabulary: `GLOSSARY.md`. Research:
+- Decisions: `DECISIONS.md` (ADR-001…011). Vocabulary: `GLOSSARY.md`. Research:
   `research/`. App cases: `app-cases/`. Front door: `app/`. Desktop shell: `desktop/` (wave 4).
 - Recording harness: `record/remote-original.mjs`, inputs `record/http-inputs.jsonl`.
 - Replay the **port**, never the original: `rust-anything app replay . --build rust/app/target/debug/remote-original.exe`.
@@ -26,9 +26,13 @@ States: `open` · `claimed by <session> <date>` · `done` (with gate + replay re
 
 | Unit | Source | Lines | Proof | State |
 | --- | --- | --- | --- | --- |
-| `remote-http` | `electron/remote.js` routes, pairing, static | 552 | app replay | open |
-| `remote-state` | `phoneSession`, `titleFrom`, LAN/Tailscale discovery | — | Rust tests + app replay | open |
-| `remote-sse` | event stream, broadcast, keep-alive, session sync | — | Rust integration test | open |
+| `remote-http` | `electron/remote.js` routes, pairing, static | 552 | app replay | done: 211/211, fallback 0% |
+| `remote-state` | `phoneSession`, `titleFrom`, LAN/Tailscale discovery | — | app replay + Rust tests | partly done: projection + title in `core.rs`; discovery moves to wave 3 (it feeds Settings, not HTTP) |
+| `remote-sse` | event stream, broadcast, keep-alive, session sync | — | Rust integration test | handler in `http.rs` (ready + 25 s ping); no integration test yet — SSE is not recordable |
+
+`rust/app/src/http.rs` is hand-written (ADR-010); `MemoryCore` is the state seam (ADR-011).
+Wave 0 result: `rust-anything app replay . --build rust/app/target/debug/remote-original` →
+211/211 cases, fallback rate 0.0%.
 
 ### Wave 1 — pure logic (bridge + record/diff/gate)
 
@@ -97,8 +101,9 @@ is not recordable — it is covered by a Rust integration test.
 - Whether Tauri can host the axum router in-process without a second listener for desktop
   IPC (wave 3; no effect on the server port).
 - Whether `app lift` keeps `rust/app` usable as a library for the desktop crate (wave 3).
-- Exact DPAPI scope Electron uses on Windows (research pending; if it uses app-scoped
-  entropy, the Rust side needs the same scope value).
+- ~~Exact DPAPI scope Electron uses on Windows~~ resolved: Electron 33's synchronous
+  `safeStorage` uses plain user-scope DPAPI with no extra entropy (`research/safestorage-dpapi.md`),
+  so `CryptUnprotectData` with null entropy reads the existing keys.
 
 ## Out of scope
 

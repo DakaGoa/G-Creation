@@ -761,9 +761,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback(
     async (patch: Partial<Settings>) => {
-      const next = await bridge.settings.set(patch);
-      setSettings(next);
-      if (patch.showRightPanel !== undefined) setShowRight(patch.showRightPanel);
+      try {
+        const next = await bridge.settings.set(patch);
+        setSettings(next);
+      } catch {
+        // Bridge offline: apply settings client-side
+        const root = document.documentElement;
+        if (patch.theme) {
+          root.dataset.theme =
+            patch.theme === 'system'
+              ? window.matchMedia('(prefers-color-scheme: light)').matches
+                ? 'light'
+                : 'dark'
+              : patch.theme;
+        }
+        if (patch.accent) root.dataset.accent = patch.accent;
+        if (patch.showRightPanel !== undefined) setShowRight(patch.showRightPanel);
+      }
+      if (patch.showRightPanel !== undefined && !bridge) setShowRight(patch.showRightPanel);
     },
     [bridge],
   );

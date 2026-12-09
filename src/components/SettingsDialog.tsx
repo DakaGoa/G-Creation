@@ -333,8 +333,6 @@ export function SettingsDialog() {
                       key={theme}
                       className={settings.theme === theme ? "active" : ""}
                       // Cream is designed around orange; the accent can still be changed below.
-                      onClick={() => void updateSettings(theme === "cream" ? { theme, accent: "orange" } : { theme })}
-                      type="button"
                     >
                       {theme}
                     </button>

@@ -1063,6 +1063,20 @@ ipcMain.handle("github:project", async (_event, root) => {
 });
 
 ipcMain.handle("github:sync", async (_event, payload = {}) => {
+ipcMain.handle("notifications:show", async (_event, title, body) => {
+  if (!win) return { ok: false, message: "No window" };
+  try {
+    const result = await dialog.showMessageBox(win, {
+      type: "info",
+      title: title || "G-Creation",
+      message: body || "",
+      buttons: ["OK"]
+    });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: error?.message || String(error) };
+  }
+});
   const token = githubToken();
   try {
     const result = await github.sync(payload.root, payload.action, token);

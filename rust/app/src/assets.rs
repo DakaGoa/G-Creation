@@ -18,16 +18,28 @@ pub fn mime_for(extension: &str) -> &'static str {
 
 pub fn get(name: &str) -> Option<(&'static str, &'static [u8])> {
     Some(match name {
-        "index.html" => ("html", include_bytes!("../assets/mobile/index.html").as_slice()),
+        "index.html" => (
+            "html",
+            include_bytes!("../assets/mobile/index.html").as_slice(),
+        ),
         "app.js" => ("js", include_bytes!("../assets/mobile/app.js").as_slice()),
-        "styles.css" => ("css", include_bytes!("../assets/mobile/styles.css").as_slice()),
+        "styles.css" => (
+            "css",
+            include_bytes!("../assets/mobile/styles.css").as_slice(),
+        ),
         "manifest.webmanifest" => (
             "webmanifest",
             include_bytes!("../assets/mobile/manifest.webmanifest").as_slice(),
         ),
         "sw.js" => ("js", include_bytes!("../assets/mobile/sw.js").as_slice()),
-        "icon.png" => ("png", include_bytes!("../assets/mobile/icon.png").as_slice()),
-        "icon-512.png" => ("png", include_bytes!("../assets/mobile/icon-512.png").as_slice()),
+        "icon.png" => (
+            "png",
+            include_bytes!("../assets/mobile/icon.png").as_slice(),
+        ),
+        "icon-512.png" => (
+            "png",
+            include_bytes!("../assets/mobile/icon-512.png").as_slice(),
+        ),
         _ => return None,
     })
 }
