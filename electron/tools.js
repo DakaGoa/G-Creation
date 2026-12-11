@@ -552,11 +552,13 @@ export async function gitDiff(root, file) {
  * shortcut: files git ignores (node_modules, build output) are not in it, so undo can't bring those back.
  */
 export async function gitSnapshot(root) {
-  const [top, indexPath] = await Promise.all([
+  const [top, prefix, indexPath] = await Promise.all([
     git(root, ["rev-parse", "--show-toplevel"], 15_000),
+    // From git, not path.relative: git spells the top folder its own way (long name, not RUNNER~1; through junctions).
+    git(root, ["rev-parse", "--show-prefix"], 15_000),
     git(root, ["rev-parse", "--git-path", "index"], 15_000),
   ]);
-  if (!top.ok || !indexPath.ok) return null;
+  if (!top.ok || !prefix.ok || !indexPath.ok) return null;
   const temp = path.join(os.tmpdir(), `g-creation-index-${process.pid}-${crypto.randomUUID()}`);
   try {
     // A copy of the real index lets git skip rehashing every file that hasn't changed.
@@ -565,7 +567,7 @@ export async function gitSnapshot(root) {
     const env = { GIT_INDEX_FILE: temp };
     if (!(await git(root, ["add", "-A", "--", "."], 300_000, env)).ok) return null;
     const tree = await git(root, ["write-tree"], 60_000, env);
-    return tree.ok ? { top: top.stdout.trim(), tree: tree.stdout.trim() } : null;
+    return tree.ok ? { top: top.stdout.trim(), prefix: prefix.stdout.trim().replace(/\/$/, ""), tree: tree.stdout.trim() } : null;
   } finally {
     fs.rmSync(temp, { force: true });
   }
@@ -577,7 +579,7 @@ export async function recordGitChanges(root, dir, before, after) {
   const res = await git(before.top, ["diff", "--name-status", "-z", "--no-renames", before.tree, after.tree], 60_000);
   if (!res.ok) return;
   // Only the project: in a subfolder of a repo, the rest of the repo is the user's business.
-  const prefix = path.relative(path.resolve(before.top), path.resolve(root)).split(path.sep).join("/");
+  const prefix = before.prefix;
   const parts = res.stdout.split("\0").filter(Boolean);
   const files = [];
   for (let i = 0; i + 1 < parts.length; i += 2) {

@@ -144,6 +144,28 @@ describe("undo for what commands change", () => {
     }
   });
 
+  it("in a project inside a bigger repo, records and undoes only the project's files", async () => {
+    const turn = fs.mkdtempSync(path.join(os.tmpdir(), "gc-turn-"));
+    const app = path.join(root, "app");
+    try {
+      expect((await git(root, ["init", "-q"])).ok).toBe(true);
+      fs.mkdirSync(app);
+      fs.writeFileSync(path.join(app, "x.txt"), "x1");
+      fs.writeFileSync(path.join(root, "outside.txt"), "o1");
+      const before = await gitSnapshot(app);
+      fs.writeFileSync(path.join(app, "x.txt"), "x2");
+      fs.writeFileSync(path.join(root, "outside.txt"), "o2");
+      await recordGitChanges(app, turn, before, await gitSnapshot(app));
+      expect(turnFiles(turn).map((file) => file.path)).toEqual(["x.txt"]);
+
+      expect((await revertGitChanges(turn)).ok).toBe(true);
+      expect(fs.readFileSync(path.join(app, "x.txt"), "utf8")).toBe("x1");
+      expect(fs.readFileSync(path.join(root, "outside.txt"), "utf8")).toBe("o2");
+    } finally {
+      fs.rmSync(turn, { recursive: true, force: true });
+    }
+  });
+
   it("undoes one file and keeps the rest of the turn undoable", async () => {
     const turn = fs.mkdtempSync(path.join(os.tmpdir(), "gc-turn-"));
     const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
