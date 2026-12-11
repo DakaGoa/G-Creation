@@ -26,9 +26,20 @@ const baseSettings = {
   mcpServers: [],
   /** Folders outside the project that the agent may also read and edit. */
   trustedFolders: [],
+  /** Hosts the agent may fetch pages from without asking. */
+  allowedSites: [],
+  /** Per project path: a command run after each turn, e.g. "npm test". */
+  checkCommands: {},
+  /** Closing the window hides it in the tray. */
+  closeToTray: true,
+  /** Global shortcut for a new chat from any app; "" = off. */
+  quickAskKey: "Control+Alt+Space",
+  /** The one-time "still running in the tray" notice was shown. */
+  trayHintShown: false,
 };
 
-const empty = () => ({ settings: baseSettings, projects: [], sessions: [], meta: { createdAt: Date.now() } });
+// devices: paired phones, by token hash. Kept apart from settings, so the window never sees or overwrites them.
+const empty = () => ({ settings: baseSettings, projects: [], sessions: [], devices: [], meta: { createdAt: Date.now() } });
 
 let state = empty();
 /** Sessions to write, and sessions whose file to delete, at the next flush. */
@@ -159,6 +170,7 @@ export function load() {
     state.settings = merge(baseSettings, parsed.settings || {});
     state.projects = Array.isArray(parsed.projects) ? parsed.projects : [];
     state.meta = merge({ createdAt: Date.now() }, parsed.meta || {});
+    state.devices = Array.isArray(parsed.devices) ? parsed.devices : [];
   }
   if (Array.isArray(parsed?.sessions) && parsed.sessions.length) {
     // Older versions kept every session in this one file. Keep a copy, then split it at the next save.
@@ -209,6 +221,15 @@ export function setSettings(patch) {
   state.settings = merge(state.settings, patch);
   save();
   return state.settings;
+}
+
+export function getDevices() {
+  return state.devices;
+}
+
+export function setDevices(devices) {
+  state.devices = devices;
+  save();
 }
 
 export function setProjects(projects) {

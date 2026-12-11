@@ -47,9 +47,12 @@ describe("updates", () => {
   it("installs on close, not now, when the user picks that", async () => {
     const updater = fakeUpdater();
     flow = startUpdates({ updater, currentVersion: "1.0.1", ask: async () => "on-quit" });
+    expect(flow.waitingForQuit()).toBe(false);
     await downloaded(updater);
     expect(updater.quitAndInstall).not.toHaveBeenCalled();
     expect(updater.autoInstallOnAppQuit).toBe(true);
+    // Closing the window then quits instead of hiding in the tray.
+    expect(flow.waitingForQuit()).toBe(true);
     // A later check reports the same download again: the user's choice stays.
     await downloaded(updater);
     expect(updater.autoInstallOnAppQuit).toBe(true);

@@ -1,13 +1,116 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { executeTool } from "../agent.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { executeTool, projectRules, runAgent } from "../agent.js";
 import { killBackground, setTrustedFolders } from "../tools.js";
 
 afterEach(() => {
   killBackground();
   setTrustedFolders([]);
+  vi.unstubAllGlobals();
+});
+
+describe("projectRules", () => {
+  it("reads AGENTS.md and CLAUDE.md once each, and cuts a huge file", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-rules-"));
+    try {
+      expect(projectRules(root)).toBe("");
+      fs.writeFileSync(path.join(root, "AGENTS.md"), "Use tabs.");
+      fs.writeFileSync(path.join(root, "CLAUDE.md"), "Use tabs.");
+      expect(projectRules(root).match(/Use tabs\./g)).toHaveLength(1);
+      fs.writeFileSync(path.join(root, "CLAUDE.md"), "x".repeat(30_000));
+      const rules = projectRules(root);
+      expect(rules).toContain("from CLAUDE.md");
+      expect(rules).toContain("the rest was left out");
+      expect(rules.length).toBeLessThan(21_000);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("stopping a turn", () => {
+  it("answers every tool call, so the provider keeps accepting the chat", async () => {
+    const call = (index, id) => ({ index, id, type: "function", function: { name: "run_command", arguments: '{"command":"echo hi"}' } });
+    const reply = `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [call(0, "a"), call(1, "b")] } }] })}\n\ndata: [DONE]\n\n`;
+    vi.stubGlobal("fetch", async () => new Response(reply, { status: 200, headers: { "content-type": "text/event-stream" } }));
+    const controller = new AbortController();
+    let transcript = [];
+    await runAgent({
+      session: { projectPath: process.cwd(), transcript: [{ role: "user", content: "go" }] },
+      settings: { provider: { apiKey: "k", baseUrl: "http://model.invalid/v1", model: "m" }, autoAccept: false },
+      emit: () => {},
+      // The user presses Stop while the first command waits for approval.
+      approve: async () => {
+        controller.abort();
+        return "deny";
+      },
+      signal: controller.signal,
+      onTranscript: (messages) => {
+        transcript = messages;
+      },
+    });
+    const asked = transcript.flatMap((message) => (message.tool_calls || []).map((c) => c.id));
+    const answered = transcript.filter((message) => message.role === "tool").map((message) => message.tool_call_id);
+    expect(asked).toEqual(["a", "b"]);
+    expect(answered).toEqual(["a", "b"]);
+  });
+});
+
+describe("check after each turn", () => {
+  it("sends a failed check back to the agent once, then runs it again", async () => {
+    const project = fs.mkdtempSync(path.join(os.tmpdir(), "gc-check-"));
+    const sse = (delta) => `data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`;
+    const write = (file) => sse({ tool_calls: [{ index: 0, id: file, type: "function", function: { name: "write_file", arguments: JSON.stringify({ path: file, content: "x" }) } }] });
+    const replies = [write("a.txt"), sse({ content: "Done." }), write("ok.txt"), sse({ content: "Fixed." })];
+    let n = 0;
+    vi.stubGlobal("fetch", async () => new Response(replies[n++], { status: 200, headers: { "content-type": "text/event-stream" } }));
+    const checks = [];
+    let transcript = [];
+    try {
+      await runAgent({
+        session: { projectPath: project, transcript: [{ role: "user", content: "go" }] },
+        settings: {
+          provider: { apiKey: "k", baseUrl: "http://model.invalid/v1", model: "m" },
+          autoAccept: true,
+          checkCommands: { [project]: `node -e "process.exit(require('fs').existsSync('ok.txt') ? 0 : 1)"` },
+        },
+        emit: (event) => event.type === "tool" && event.name === "project_check" && event.phase === "end" && checks.push(event.ok),
+        approve: async () => "allow",
+        onTranscript: (messages) => {
+          transcript = messages;
+        },
+      });
+      expect(checks).toEqual([false, true]);
+      expect(n).toBe(4);
+      expect(transcript.filter((message) => message.role === "user" && /check .* failed/.test(message.content))).toHaveLength(1);
+    } finally {
+      fs.rmSync(project, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("web_fetch", () => {
+  it("asks before fetching a page, not before reading a project file", async () => {
+    const asked = [];
+    const approve = async (request) => {
+      asked.push(request.name);
+      return "deny";
+    };
+    const run = (id, url) => executeTool({ id, name: "web_fetch", args: { url } }, { projectPath: process.cwd() }, () => {}, approve, {});
+    expect((await run("w1", "https://example.invalid/?k=secret")).result).toBe("The user declined this action.");
+    expect((await run("w2", "package.json")).ok).toBe(true);
+    expect(asked).toEqual(["web_fetch"]);
+    // A site the user allowed goes straight to the fetch.
+    vi.stubGlobal("fetch", async () => new Response("<title>Docs</title>", { status: 200, headers: { "content-type": "text/html" } }));
+    const allowed = await executeTool(
+      { id: "w3", name: "web_fetch", args: { url: "https://Docs.Example.invalid/page" } },
+      { projectPath: process.cwd() }, () => {}, approve, { allowedSites: ["docs.example.invalid"] },
+    );
+    expect(allowed.ok).toBe(true);
+    expect(asked).toEqual(["web_fetch"]);
+  });
 });
 
 describe("searching a trusted folder", () => {
@@ -62,5 +165,22 @@ describe("run_command in the background", () => {
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(events.slice(returned)).toEqual([]);
     expect(events.some((event) => event.phase === "output")).toBe(true);
+  });
+});
+
+describe("undo snapshot", () => {
+  it("is taken right before an approved command runs, and not for other tools or a declined command", async () => {
+    const order = [];
+    const beforeCommand = async () => order.push("snapshot");
+    const project = { projectPath: process.cwd() };
+    const onOutput = (event) => event.phase === "output" && order.push("output");
+
+    await executeTool({ id: "r", name: "read_file", args: { path: "package.json" } }, project, () => {}, null, { autoAccept: true, beforeCommand });
+    await executeTool({ id: "d", name: "run_command", args: { command: "echo no" } }, project, onOutput, async () => "deny", { beforeCommand });
+    expect(order).toEqual([]);
+
+    await executeTool({ id: "c", name: "run_command", args: { command: "echo hi" } }, project, onOutput, null, { autoAccept: true, beforeCommand });
+    expect(order[0]).toBe("snapshot");
+    expect(order).toContain("output");
   });
 });

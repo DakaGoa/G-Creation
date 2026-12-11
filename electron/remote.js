@@ -31,6 +31,8 @@ const MIME = {
 };
 
 const uid = () => crypto.randomUUID();
+/** Tokens are 24 random bytes, so a plain hash is enough: the saved file can't be turned back into a working token. */
+const hashToken = (token) => crypto.createHash("sha256").update(String(token)).digest("hex");
 
 function makeCode() {
   const bytes = crypto.randomBytes(6);
@@ -110,7 +112,9 @@ export class RemoteServer {
     this.core = core;
     this.server = null;
     this.code = makeCode();
-    this.tokens = new Map();
+    /** Paired phones by token hash. Saved, so a restart (an update) doesn't sign them out; the token itself never is. */
+    const saved = core.savedDevices?.() || [];
+    this.tokens = new Map(saved.filter((record) => record?.hash && record?.id).map((record) => [record.hash, { ...record }]));
     /** Live SSE responses, each remembering which token opened it. */
     this.clients = new Map();
     this.runs = new Map();
@@ -178,7 +182,7 @@ export class RemoteServer {
     for (const timer of this.syncTimers.values()) clearTimeout(timer);
     this.syncTimers.clear();
     this.runs.clear();
-    this.tokens.clear();
+    // Paired phones stay paired: turning access off already locks them out. A new code or "Remove" signs them out.
     this.failedPairs = 0;
     this.pairLockedUntil = 0;
     if (this.server) {
@@ -196,7 +200,12 @@ export class RemoteServer {
   rotateCode() {
     this.code = makeCode();
     this.tokens.clear();
+    this.saveDevices();
     return this.code;
+  }
+
+  saveDevices() {
+    this.core.saveDevices?.([...this.tokens.values()]);
   }
 
   async state() {
@@ -267,6 +276,11 @@ export class RemoteServer {
   handleEvent(sessionId, event) {
     const run = this.runs.get(sessionId);
     if (!run) return;
+    // What the model said and which tools it ran: without it the next turn has no memory of this one.
+    if (event.type === "transcript") {
+      run.session = { ...run.session, transcript: event.transcript };
+      return;
+    }
     const session = run.session;
     const messages = [...session.messages];
     const index = messages.length - 1;
@@ -406,13 +420,19 @@ export class RemoteServer {
     const bearer = header.startsWith("Bearer ") ? header.slice(7) : "";
     const token = bearer || url.searchParams.get("t") || "";
     if (!token) return null;
-    const record = this.tokens.get(token);
+    const hash = hashToken(token);
+    const record = this.tokens.get(hash);
     if (!record) return null;
-    if (Date.now() - record.createdAt > TOKEN_MAX_AGE_MS) {
-      this.tokens.delete(token);
+    const now = Date.now();
+    if (now - record.seenAt > TOKEN_MAX_AGE_MS) {
+      this.tokens.delete(hash);
+      this.saveDevices();
       return null;
     }
-    record.seenAt = Date.now();
+    // Saved at most hourly: "last seen" needs no more, and every request would rewrite the data file.
+    const save = now - record.seenAt > 60 * 60_000;
+    record.seenAt = now;
+    if (save) this.saveDevices();
     return record;
   }
 
@@ -424,7 +444,7 @@ export class RemoteServer {
   devices() {
     const now = Date.now();
     return [...this.tokens.values()]
-      .filter((record) => now - record.createdAt <= TOKEN_MAX_AGE_MS)
+      .filter((record) => now - record.seenAt <= TOKEN_MAX_AGE_MS)
       .map((record) => ({
         id: record.id,
         name: record.name || "Phone",
@@ -439,6 +459,7 @@ export class RemoteServer {
     const entry = [...this.tokens.entries()].find(([, record]) => record.id === id);
     if (!entry) return false;
     this.tokens.delete(entry[0]);
+    this.saveDevices();
     for (const [client, tokenId] of [...this.clients.entries()]) {
       if (tokenId !== id) continue;
       try {
@@ -561,12 +582,15 @@ export class RemoteServer {
       this.failedPairs = 0;
       const token = crypto.randomBytes(24).toString("hex");
       const name = String(req.headers["user-agent"] || "Phone").slice(0, 120);
-      this.tokens.set(token, {
+      const hash = hashToken(token);
+      this.tokens.set(hash, {
         id: crypto.randomBytes(8).toString("hex"),
         createdAt: Date.now(),
         seenAt: Date.now(),
         name,
+        hash,
       });
+      this.saveDevices();
       return this.send(res, 200, {
         token,
         app: "G-Creation",

@@ -1,12 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type {
-  AgentEvent, ChatMessage, Checkpoint, McpServerConfig, McpServerState, Project, Session, SessionMatch,
+  AgentEvent, ApprovalDecision, ChatMessage, Checkpoint, McpServerConfig, McpServerState, Project, Session, SessionMatch,
   Settings, Skill, Todo, ToolCall, UpdateStatus,
 } from "@/types";
 import { DEFAULT_SETTINGS, getBridge } from "@/lib/config";
+import { sentEntryIndex } from "@/lib/transcript";
 
-export type QueuedPrompt = { id: string; text: string; mode: "prompt" | "shell"; attachments: { name: string; path: string; size: number }[] };
+export type QueuedPrompt = {
+  id: string;
+  text: string;
+  mode: "prompt" | "shell";
+  attachments: { name: string; path: string; size: number }[];
+  images?: { name: string; dataUrl: string }[];
+};
 export type OpenFile = { path: string; content: string; language: string; lines: number; dirty: boolean };
 export type Toast = { id: string; title: string; detail?: string; tone: "info" | "success" | "error" };
 export type RightTab = "files" | "review";
@@ -42,7 +49,7 @@ type Value = {
   fileMatches: string[];
   toasts: Toast[];
   sidebarOpen: boolean;
-  createSession: (projectId: string, opts?: { title?: string; start?: boolean }) => Session | null;
+  createSession: (projectId: string) => Session | null;
   openSession: (id: string) => void;
   closeTab: (id: string) => void;
   goHome: () => void;
@@ -52,9 +59,10 @@ type Value = {
   archiveSession: (id: string, archived: boolean) => void;
   send: (id: string, text: string, opts?: StartOptions) => Promise<void>;
   stop: (id: string) => Promise<void>;
-  respond: (id: string, decision: "allow" | "always" | "deny") => Promise<void>;
+  respond: (id: string, decision: ApprovalDecision) => Promise<void>;
   editQueued: (sessionId: string, queueId: string, remove: boolean) => void;
-  addProject: () => Promise<void>;
+  /** Without a path the user picks a folder. */
+  addProject: (dirPath?: string) => Promise<void>;
   removeProject: (id: string) => Promise<void>;
   setProject: (id: string) => void;
   updateSettings: (patch: Partial<Settings>) => Promise<void>;
@@ -97,7 +105,10 @@ type Value = {
   /** Turns of the active session that can still be undone. */
   checkpoints: Checkpoint[];
   retry: (sessionId: string) => Promise<void>;
-  revert: (sessionId: string, turnId: string) => Promise<void>;
+  /** Run an earlier message again, edited, as a new chat; the original chat stays as it is. */
+  branchFrom: (sessionId: string, messageId: string, text: string) => Promise<void>;
+  /** `file`: undo just that file of the turn. */
+  revert: (sessionId: string, turnId: string, file?: string) => Promise<void>;
   searchSessions: (query: string) => Promise<SessionMatch[]>;
   updateStatus: UpdateStatus | null;
   checkUpdate: () => Promise<void>;
@@ -251,8 +262,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const createSession = useCallback(
-    (projectId: string, opts?: { title?: string; start?: boolean }) => {
-      void opts;
+    (projectId: string) => {
       const project = projects.find((p) => p.id === projectId);
       if (!project) {
         toast("Choose a project first", "Add a folder to start working.", "error");
@@ -400,6 +410,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           if (event.phase === "start" || event.phase === "awaiting") {
             patch.status = event.phase === "awaiting" ? "awaiting" : "running";
             patch.args = event.args || {};
+            if (event.meta) patch.meta = event.meta; // the diff an approval would allow
           }
           if (event.phase === "output") patch.output = (idx >= 0 ? tools[idx].output || "" : "") + (event.chunk || "");
           if (event.phase === "end") {
@@ -435,7 +446,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (event.type === "context") {
-        setContext((prev) => ({ ...prev, [sessionId]: { tokens: event.tokens, budget: event.budget, dropped: event.dropped, trimmed: event.trimmed } }));
+        const usage = { tokens: event.tokens, budget: event.budget, dropped: event.dropped, trimmed: event.trimmed };
+        setContext((prev) => ({ ...prev, [sessionId]: usage }));
+        // Saved with the chat, so the meter shows as soon as it is opened again.
+        updateSession(sessionId, (s) => ({ ...s, context: usage }));
         return;
       }
       if (event.type === "cost") {
@@ -471,7 +485,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (pending?.length) {
           const next = pending[0];
           setQueue((prev) => ({ ...prev, [sessionId]: (prev[sessionId] || []).slice(1) }));
-          setTimeout(() => void startRef.current?.(sessionId, next.text, { mode: next.mode, attachments: next.attachments }), 220);
+          setTimeout(() => void startRef.current?.(sessionId, next.text, { mode: next.mode, attachments: next.attachments, images: next.images }), 220);
         }
       }
     },
@@ -505,11 +519,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   /** Undo one turn's file changes. */
   const revert = useCallback(
-    async (sessionId: string, turnId: string) => {
+    async (sessionId: string, turnId: string, file?: string) => {
       const session = sessionsRef.current[sessionId];
       if (!session) return;
       try {
-        const result = await bridge.agent.revert({ sessionId, turnId, root: session.projectPath });
+        const result = await bridge.agent.revert({ sessionId, turnId, root: session.projectPath, file });
         if (!result.ok) {
           toast("Could not undo that turn", result.reason, "error");
           return;
@@ -578,7 +592,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (runningRef.current[id]) {
         setQueue((prev) => ({
           ...prev,
-          [id]: [...(prev[id] || []), { id: uid(), text: trimmed, mode: opts?.mode || "prompt", attachments }],
+          [id]: [...(prev[id] || []), { id: uid(), text: trimmed, mode: opts?.mode || "prompt", attachments, images }],
         }));
         return;
       }
@@ -689,9 +703,48 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const cleaned: Session = { ...session, messages, transcript, updatedAt: Date.now() };
       updateSession(sessionId, () => cleaned);
       void bridge.sessions.save(cleaned);
-      await send(sessionId, text, { images: last.images });
+      await send(sessionId, text, { images: last.images, attachments: last.attachments });
     },
     [bridge, send, toast, updateSession],
+  );
+
+  const branchFrom = useCallback(
+    async (sessionId: string, messageId: string, text: string) => {
+      const session = sessionsRef.current[sessionId];
+      const at = session ? session.messages.findIndex((item) => item.id === messageId) : -1;
+      if (!session || at < 0 || !text.trim()) return;
+      const original = session.messages[at];
+      const said = (item: ChatMessage) => item.blocks.map((b) => (b.kind === "text" ? b.text : "")).join("").trim();
+      const before = session.messages.slice(0, at);
+      // The same message in the model's transcript: after as many earlier copies of the same text as the chat shows.
+      const repeats = before.filter((item) => item.role === "user" && said(item) === said(original)).length;
+      const cut = sentEntryIndex(session.transcript, said(original), repeats);
+      // Not found (a chat saved without its transcript): carry the earlier messages over as plain text.
+      const transcript =
+        cut >= 0
+          ? session.transcript.slice(0, cut)
+          : before.map((item) => ({ role: item.role, content: said(item) })).filter((entry) => entry.content);
+      const branch: Session = {
+        ...session,
+        id: uid(),
+        title: `${session.title} (edited)`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        pinned: false,
+        archived: false,
+        messages: before,
+        transcript,
+        todos: [],
+        context: undefined,
+      };
+      sessionsRef.current = { ...sessionsRef.current, [branch.id]: branch };
+      setSessions(sessionsRef.current);
+      setOrder((prev) => [branch.id, ...prev]);
+      openSession(branch.id);
+      await bridge.sessions.save(branch);
+      await send(branch.id, text, { images: original.images, attachments: original.attachments });
+    },
+    [bridge, openSession, send],
   );
 
   const stop = useCallback(
@@ -704,7 +757,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const respond = useCallback(
-    async (id: string, decision: "allow" | "always" | "deny") => {
+    async (id: string, decision: ApprovalDecision) => {
       if (decision === "always") {
         const next = await bridge.settings.set({ autoAccept: true });
         setSettings(next);
@@ -731,6 +784,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
       }
       await bridge.agent.respond(sessionId ?? "", id, decision);
+      // The main process saved the site; fetch settings so the list in Settings shows it.
+      if (decision === "site") setSettings(await bridge.settings.get());
     },
     [bridge, updateSession],
   );
@@ -742,12 +797,57 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   /* ------------------------------ projects & settings ------------------------------ */
 
-  const addProject = useCallback(async () => {
-    const project = await bridge.projects.pick();
-    if (!project) return;
-    setProjects(await bridge.projects.list());
-    toast(`${project.name} added`, project.path, "success");
-  }, [bridge, toast]);
+  const addProject = useCallback(
+    async (dirPath?: string) => {
+      const project = dirPath ? await bridge.projects.add(dirPath) : await bridge.projects.pick();
+      if (!project) return;
+      setProjects(await bridge.projects.list());
+      // The new folder is now the last project, which the home composer starts sessions in.
+      setSettings(await bridge.settings.get());
+      toast(`${project.name} added`, project.path, "success");
+    },
+    [bridge, toast],
+  );
+
+  // The quick-ask shortcut: a new chat in the last project, ready to type in.
+  const quickAskRef = useRef<() => void>(() => {});
+  quickAskRef.current = () => {
+    const project = projects.find((item) => item.id === settingsRef.current.lastProject) ?? projects[0];
+    // An empty chat in that project is reused, so pressing the shortcut again doesn't add another one.
+    const empty = project && Object.values(sessionsRef.current).find((s) => s.projectId === project.id && !s.messages.length && !s.archived);
+    if (empty) openSession(empty.id);
+    else if (project) createSession(project.id);
+    else setActiveId(null);
+    setTimeout(() => window.dispatchEvent(new Event("gcreation:focus-composer")), 60);
+  };
+  useEffect(() => bridge.window.onQuickAsk(() => quickAskRef.current()), [bridge]);
+
+  // Dropping onto the window: a folder opens as a project, files go to the message box.
+  // Always prevented, or Electron would navigate the whole window to the dropped file.
+  useEffect(() => {
+    const over = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+    };
+    const drop = (event: DragEvent) => {
+      const transfer = event.dataTransfer;
+      if (!transfer?.files.length) return;
+      event.preventDefault();
+      const entries = Array.from(transfer.items).filter((item) => item.kind === "file");
+      const files: File[] = [];
+      Array.from(transfer.files).forEach((file, index) => {
+        const full = bridge.attachments.pathFor(file);
+        if (full && entries[index]?.webkitGetAsEntry()?.isDirectory) void addProject(full);
+        else files.push(file);
+      });
+      if (files.length) window.dispatchEvent(new CustomEvent<File[]>("gcreation:drop-files", { detail: files }));
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("drop", drop);
+    };
+  }, [bridge, addProject]);
 
   const removeProject = useCallback(
     async (id: string) => {
@@ -776,9 +876,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               : patch.theme;
         }
         if (patch.accent) root.dataset.accent = patch.accent;
-        if (patch.showRightPanel !== undefined) setShowRight(patch.showRightPanel);
       }
-      if (patch.showRightPanel !== undefined && !bridge) setShowRight(patch.showRightPanel);
+      if (patch.showRightPanel !== undefined) setShowRight(patch.showRightPanel);
     },
     [bridge],
   );
@@ -1005,7 +1104,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       rightTab, showRight, palette, settingsOpen, settingsSection, fileQuery, fileMatches, toasts, sidebarOpen,
       createSession, openSession, closeTab, goHome, renameSession, deleteSession, togglePin, archiveSession,
       send, stop, respond, retry, editQueued, addProject, removeProject, setProject, updateSettings, updateProvider,
-      clearKey, removeCustomProvider, addTrustedFolder, removeTrustedFolder, testProvider, openPath, saveFile, closeFile,
+      branchFrom, clearKey, removeCustomProvider, addTrustedFolder, removeTrustedFolder, testProvider, openPath, saveFile, closeFile,
       setRightTab, toggleRight, setPalette, setSettingsOpen: setSettingsModal, setSettingsSection,
       setSidebarOpen, toast, dismissToast: (id) => setToasts((list) => list.filter((t) => t.id !== id)),
       searchFiles, exportSession, todos: active?.todos ?? [],
@@ -1019,7 +1118,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       rightTab, showRight, palette, settingsOpen, settingsSection,       fileQuery, fileMatches, toasts, sidebarOpen,
       createSession, openSession, closeTab, goHome, renameSession, deleteSession, togglePin, archiveSession,
       send, stop, respond, retry, editQueued, addProject, removeProject, setProject, updateSettings, updateProvider,
-      clearKey, removeCustomProvider, addTrustedFolder, removeTrustedFolder, testProvider, openPath, saveFile, closeFile, toggleRight, setSettingsModal, toast, searchFiles, exportSession,
+      branchFrom, clearKey, removeCustomProvider, addTrustedFolder, removeTrustedFolder, testProvider, openPath, saveFile, closeFile, toggleRight, setSettingsModal, toast, searchFiles, exportSession,
       detectFreellm, loadModels,
       mcp, saveMcp, removeMcp, toggleMcp, reconnectMcp,
       skills, skillsPath, refreshSkills, createSkill, toggleSkill, removeSkill, revealPath,

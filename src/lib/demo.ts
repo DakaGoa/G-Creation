@@ -135,7 +135,6 @@ const store: { sessions: Session[]; settings: Settings; projects: Project[] } = 
     density: "comfortable",
     autoAccept: false,
     showRightPanel: true,
-    notificationSound: "none",
     provider: { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini" },
     providerHasKey: true,
     recentModels: ["gpt-4o-mini"],
@@ -288,6 +287,7 @@ export const demoBridge: Bridge = {
     close: async () => {},
     state: async () => ({ maximized: false }),
     onState: () => () => {},
+    onQuickAsk: () => () => {},
   },
   settings: {
     get: async () => store.settings,
@@ -434,6 +434,7 @@ export const demoBridge: Bridge = {
     onStatus: () => () => {},
   },
   mods: {
+    install: async () => ({ ok: false, error: "Installing mods is not available in the demo." }),
     // The dev server serves the repo, so the demo loads the built-in example straight from mods/.
     list: async () => [
       {
@@ -551,6 +552,7 @@ export const demoBridge: Bridge = {
     read: async () => ({ name: "file", text: "" }),
     image: async () => ({ name: "image", dataUrl: "", note: "Images are not available in the demo." }),
     imageData: async (dataUrl) => ({ name: "image", dataUrl }),
+    pathFor: () => "",
   },
   agent: {
     start: async ({ sessionId }) => {
@@ -577,5 +579,7 @@ export const demoBridge: Bridge = {
     openExternal: async () => {},
     reveal: async () => {},
     run: async () => ({ ok: true, output: "(demo) command executed", code: 0 }),
+    openInEditor: async () => false,
+    openTerminal: async () => false,
   },
 };

@@ -3,6 +3,7 @@ import {
   CONTEXT_BUDGET_TOKENS,
   IMAGE_TOKENS,
   KEEP_RECENT_MESSAGES,
+  answerToolCalls,
   backoffMs,
   estimateTokens,
   fitTranscript,
@@ -61,6 +62,26 @@ describe("rejectsTools", () => {
     expect(rejectsTools(providerError(400, "This model's maximum context length is 128000 tokens"))).toBe(false);
     expect(rejectsTools(providerError(500, "tool server crashed"))).toBe(false);
     expect(rejectsTools(new Error("fetch failed"))).toBe(false);
+  });
+});
+
+describe("answerToolCalls", () => {
+  const call = (id) => ({ id, type: "function", function: { name: "run_command", arguments: "{}" } });
+
+  it("answers a call a stopped turn left open, right after its message", () => {
+    const messages = [
+      { role: "assistant", content: "", tool_calls: [call("a"), call("b")] },
+      { role: "tool", tool_call_id: "a", content: "ok" },
+      { role: "user", content: "next" },
+    ];
+    const mended = answerToolCalls(messages);
+    expect(mended.map((m) => m.tool_call_id || m.role)).toEqual(["assistant", "a", "b", "user"]);
+    expect(mended[2].content).toMatch(/Not run/);
+  });
+
+  it("leaves a complete chat as it is", () => {
+    const messages = [{ role: "user", content: "hi" }, { role: "assistant", content: "", tool_calls: [call("a")] }, { role: "tool", tool_call_id: "a", content: "ok" }];
+    expect(answerToolCalls(messages)).toEqual(messages);
   });
 });
 

@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mimeType, resolveUrl, scan, watch } from "../mods.js";
+import { installZip, mimeType, resolveUrl, scan, watch } from "../mods.js";
 
 let base;
 let userDir;
@@ -19,6 +20,33 @@ beforeEach(() => {
   builtinDir = path.join(base, "builtin");
   fs.mkdirSync(userDir);
   fs.mkdirSync(builtinDir);
+});
+
+describe("installZip", () => {
+  // bsdtar (Windows' tar) writes a zip when the name ends in .zip.
+  const zip = (dir, name) => {
+    const file = path.join(base, name);
+    execFileSync("tar", ["-a", "-c", "-f", file, "-C", dir, "."]);
+    return file;
+  };
+
+  it("installs a GitHub-style zip, mod.json one folder down, without overwriting a mod", async () => {
+    const src = path.join(base, "src");
+    write(src, "neon-grid-main/mod.json", JSON.stringify({ name: "Neon Grid" }));
+    write(src, "neon-grid-main/theme.css", "body{}");
+    const file = zip(src, "neon.zip");
+    expect(await installZip(file, userDir)).toBe("neon-grid");
+    expect(await installZip(file, userDir)).toBe("neon-grid-2");
+    const installed = scan({ userDir }).map((mod) => [mod.folder, mod.css, mod.error]);
+    expect(installed).toEqual([["neon-grid", "theme.css", undefined], ["neon-grid-2", "theme.css", undefined]]);
+  });
+
+  it("refuses a zip that isn't a mod", async () => {
+    const src = path.join(base, "plain");
+    write(src, "readme.txt", "hi");
+    await expect(installZip(zip(src, "plain.zip"), userDir)).rejects.toThrow(/no mod\.json/);
+    expect(fs.readdirSync(userDir)).toEqual([]);
+  });
 });
 
 afterEach(() => {

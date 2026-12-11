@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  AlertTriangle, Cable, Check, ChevronDown, ChevronRight, FileEdit, FilePlus2, FolderTree, Globe, Loader2,
-  Play, RotateCcw, Search, ShieldQuestion, SquareTerminal, Undo2,
+  AlertTriangle, Cable, Check, ChevronDown, ChevronRight, FileEdit, FilePlus2, FolderTree, Globe, ListChecks, Loader2,
+  Pencil, Play, RotateCcw, Search, ShieldQuestion, SquareTerminal, Undo2,
 } from "lucide-react";
 import type { ChatMessage, ToolCall } from "@/types";
 import { Markdown } from "@/lib/markdown";
@@ -18,6 +18,7 @@ const TOOL_META: Record<string, { label: string; icon: typeof Play }> = {
   web_fetch: { label: "Fetch URL", icon: Globe },
   run_command: { label: "Run command", icon: SquareTerminal },
   update_todos: { label: "Update checklist", icon: Check },
+  project_check: { label: "Check", icon: ListChecks },
 };
 
 function toolTarget(tool: ToolCall) {
@@ -42,6 +43,10 @@ function StatusPill({ tool }: { tool: ToolCall }) {
 export function ToolCard({ tool }: { tool: ToolCall }) {
   const { respond } = useStore();
   const [open, setOpen] = useState(tool.status === "awaiting");
+  // The card exists before it asks: open it then, so the diff being approved is in view.
+  useEffect(() => {
+    if (tool.status === "awaiting") setOpen(true);
+  }, [tool.status]);
   const isMcp = tool.name.startsWith("mcp__");
   const meta = isMcp ? { label: "MCP tool", icon: Cable } : TOOL_META[tool.name] ?? { label: tool.name, icon: Play };
   const Icon = meta.icon;
@@ -63,6 +68,11 @@ export function ToolCard({ tool }: { tool: ToolCall }) {
           <p>The agent wants to {meta.label.toLowerCase()} <code className="mono">{toolTarget(tool)}</code>.</p>
           <div className="approval-actions">
             <button className="btn primary sm" onClick={() => void respond(tool.id, "allow")} type="button">Approve</button>
+            {tool.name === "web_fetch" && (
+              <button className="btn ghost sm" onClick={() => void respond(tool.id, "site")} type="button" title="Fetch from this site from now on without asking">
+                Allow this site
+              </button>
+            )}
             <button className="btn ghost sm" onClick={() => void respond(tool.id, "always")} type="button">Always allow</button>
             <button className="btn danger-ghost sm" onClick={() => void respond(tool.id, "deny")} type="button">Deny</button>
           </div>
@@ -143,8 +153,10 @@ function MessageFooter({ message }: { message: ChatMessage }) {
 }
 
 export function Message({ message }: { message: ChatMessage }) {
-  const { running, active, checkpoints, retry, revert } = useStore();
+  const { running, active, checkpoints, retry, revert, branchFrom } = useStore();
   const [showThinking, setShowThinking] = useState(false);
+  // The draft while an earlier message is being edited, else null.
+  const [editing, setEditing] = useState<string | null>(null);
   const isRunning = active ? !!running[active.id] : false;
   const messages = active?.messages ?? [];
   const index = messages.findIndex((item) => item.id === message.id);
@@ -163,13 +175,63 @@ export function Message({ message }: { message: ChatMessage }) {
     if (ok) void revert(active.id, turn.turnId);
   };
 
+  const undoFile = (file: { path: string; created: boolean }) => {
+    if (!active || !turn) return;
+    const ok = window.confirm(
+      `Undo this turn's changes to ${file.path}?\n\n` +
+        (file.created ? "The turn created this file, so it is deleted. " : "It goes back to how it was before the turn. ") +
+        "Edits made to it since then are lost. The turn's other files stay as they are.",
+    );
+    if (ok) void revert(active.id, turn.turnId, file.path);
+  };
+
   if (message.role === "user") {
+    const said = message.blocks.map((block) => (block.kind === "text" ? block.text : "")).join("").trim();
+    const runEdited = () => {
+      const text = (editing ?? "").trim();
+      setEditing(null);
+      if (active && text) void branchFrom(active.id, message.id, text);
+    };
+    if (editing !== null) {
+      return (
+        <div className="message user">
+          <div className="user-edit">
+            <textarea
+              value={editing}
+              onChange={(event) => setEditing(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setEditing(null);
+                if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) runEdited();
+              }}
+              rows={Math.min(10, Math.max(2, editing.split("\n").length))}
+              aria-label="Edit this message"
+              autoFocus
+            />
+            <span className="user-edit-hint">
+              Runs as a new chat from this point. This chat stays as it is, and files changed after this message are not undone.
+            </span>
+            <div className="user-edit-actions">
+              <button className="btn ghost sm" onClick={() => setEditing(null)} type="button">Cancel</button>
+              <button className="btn primary sm" disabled={!editing.trim()} onClick={runEdited} type="button">Run as new chat</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="message user">
+        {!said.startsWith("$ ") && (
+          <button className="icon-btn tiny user-edit-btn" onClick={() => setEditing(said)} aria-label="Edit and run again" title="Edit and run again as a new chat" type="button">
+            <Pencil size={12} />
+          </button>
+        )}
         <div className="user-bubble">
           {message.blocks.map((block, index) =>
             block.kind === "text" ? <p key={index}>{block.text}</p> : null,
           )}
+          {message.images?.map((image, index) => (
+            <img key={index} className="user-image" src={image.dataUrl} alt={image.name} />
+          ))}
           {message.attachments && message.attachments.length > 0 && (
             <div className="user-attachments">
               {message.attachments.map((file) => (
@@ -242,7 +304,25 @@ export function Message({ message }: { message: ChatMessage }) {
 
         {turn && !(isLast && isRunning) && (
           <div className="msg-undo">
-            <span>Changed {turn.files.map((file) => file.path).join(", ")}</span>
+            <div className="undo-files">
+              Changed
+              {turn.files.map((file) => (
+                <span key={file.path} className="undo-file">
+                  <span className="mono">{file.path}</span>
+                  {turn.files.length > 1 && (
+                    <button
+                      className="icon-btn tiny"
+                      onClick={() => undoFile(file)}
+                      aria-label={`Undo changes to ${file.path}`}
+                      title={`Undo changes to ${file.path} only`}
+                      type="button"
+                    >
+                      <Undo2 size={11} />
+                    </button>
+                  )}
+                </span>
+              ))}
+            </div>
             <button className="btn ghost sm" onClick={undo} type="button">
               <Undo2 size={12} /> Undo changes
             </button>

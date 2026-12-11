@@ -92,6 +92,31 @@ export function fitTranscript(
   return { messages: fitted, tokens: transcriptTokens(fitted), dropped, trimmed };
 }
 
+/**
+ * Give every tool call an answer. A call left unanswered (a turn stopped by version 1.0.4
+ * or older) makes OpenAI-style providers reject every later message in the chat.
+ */
+export function answerToolCalls(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    out.push(list[i]);
+    const calls = Array.isArray(list[i]?.tool_calls) ? list[i].tool_calls : [];
+    if (!calls.length) continue;
+    // Answers follow their call directly: keep those, then fill the gaps.
+    const answered = new Set();
+    while (list[i + 1]?.role === "tool") {
+      i += 1;
+      out.push(list[i]);
+      answered.add(list[i].tool_call_id);
+    }
+    for (const call of calls) {
+      if (!answered.has(call.id)) out.push({ role: "tool", tool_call_id: call.id, name: call.function?.name, content: "Not run: the turn was stopped." });
+    }
+  }
+  return out;
+}
+
 /** USD per million tokens, [prompt, completion]. Longest name wins. */
 const PRICES = {
   "gpt-4o-mini": [0.15, 0.6],

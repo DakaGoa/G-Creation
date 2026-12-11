@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const api = {
   info: () => ipcRenderer.invoke("app:info"),
@@ -12,6 +12,11 @@ const api = {
       const listener = (_e, state) => handler(state);
       ipcRenderer.on("window:state", listener);
       return () => ipcRenderer.removeListener("window:state", listener);
+    },
+    onQuickAsk: (handler) => {
+      const listener = () => handler();
+      ipcRenderer.on("app:quickAsk", listener);
+      return () => ipcRenderer.removeListener("app:quickAsk", listener);
     },
   },
 
@@ -66,6 +71,7 @@ const api = {
   mods: {
     list: () => ipcRenderer.invoke("mods:list"),
     folder: () => ipcRenderer.invoke("mods:folder"),
+    install: (source) => ipcRenderer.invoke("mods:install", source),
     onChange: (handler) => {
       const listener = (_e, files) => handler(files);
       ipcRenderer.on("mods:changed", listener);
@@ -132,6 +138,10 @@ const api = {
   attachments: {
     pick: () => ipcRenderer.invoke("attachments:pick"),
     read: (path) => ipcRenderer.invoke("attachments:read", path),
+    image: (path) => ipcRenderer.invoke("attachments:image", path),
+    imageData: (dataUrl) => ipcRenderer.invoke("attachments:imageData", dataUrl),
+    // A dropped File no longer carries its path in the page (Electron 32+); only the preload can ask for it.
+    pathFor: (file) => webUtils.getPathForFile(file),
   },
 
   agent: {
@@ -156,6 +166,8 @@ const api = {
     openExternal: (url) => ipcRenderer.invoke("shell:openExternal", url),
     reveal: (path) => ipcRenderer.invoke("shell:reveal", path),
     run: (root, command) => ipcRenderer.invoke("shell:run", root, command),
+    openInEditor: (payload) => ipcRenderer.invoke("shell:openInEditor", payload),
+    openTerminal: (dir) => ipcRenderer.invoke("shell:openTerminal", dir),
   },
 };
 

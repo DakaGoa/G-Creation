@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Box, FolderOpen, RefreshCw, Wand2 } from "lucide-react";
+import { AlertTriangle, Box, Download, FolderOpen, Link2, RefreshCw, Wand2 } from "lucide-react";
 import { useStore } from "@/state/store";
 import { refreshMods, useMods } from "@/lib/mods";
 
@@ -7,7 +7,29 @@ export function ModsSettings() {
   const { settings, updateSettings, projects, createSession, send, setSettingsOpen, toast, revealPath } = useStore();
   const { mods } = useMods();
   const [idea, setIdea] = useState("");
+  const [link, setLink] = useState("");
+  const [installing, setInstalling] = useState(false);
   const on = settings.mods ?? [];
+
+  /** From a zip the user picks, or from the pasted link. The mod stays off until it is switched on below. */
+  const install = async (url?: string) => {
+    const bridge = window.gcreation;
+    if (!bridge) return;
+    setInstalling(true);
+    try {
+      const result = await bridge.mods.install(url ? { url } : undefined);
+      if (result.canceled) return;
+      if (!result.ok) {
+        toast("Could not install the mod", result.error, "error");
+        return;
+      }
+      setLink("");
+      toast("Mod installed", `Turn on "${result.folder}" below when you're ready.`, "success");
+      await refreshMods();
+    } finally {
+      setInstalling(false);
+    }
+  };
 
   useEffect(() => {
     void refreshMods();
@@ -59,6 +81,26 @@ export function ModsSettings() {
         />
         <button className="btn primary sm" type="submit" disabled={!idea.trim()}>
           Build with the agent
+        </button>
+      </form>
+
+      <form
+        className="mod-build"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (link.trim()) void install(link.trim());
+        }}
+      >
+        <Link2 size={14} />
+        <input
+          value={link}
+          onChange={(event) => setLink(event.target.value)}
+          placeholder="Or paste a link to a mod .zip or GitHub repository"
+          aria-label="Link to a mod to install"
+          spellCheck={false}
+        />
+        <button className="btn ghost sm" type="submit" disabled={!link.trim() || installing}>
+          Install
         </button>
       </form>
 
@@ -126,6 +168,9 @@ export function ModsSettings() {
       )}
 
       <div className="mcp-actions-bar">
+        <button className="btn ghost sm" onClick={() => void install()} disabled={installing} type="button">
+          <Download size={12} /> Install from zip…
+        </button>
         <button className="btn ghost sm" onClick={() => void openFolder()} type="button">
           <FolderOpen size={12} /> Open mods folder
         </button>
@@ -136,7 +181,7 @@ export function ModsSettings() {
 
       <p className="mcp-hint">
         <AlertTriangle size={11} /> A mod's styles can change or hide any part of the app, including approval buttons.
-        Only turn on mods you trust. Scenes run sandboxed, without access to your files or commands. Mods in your
+        Only turn on mods you trust; an installed mod stays off until you switch it on. Scenes run sandboxed, without access to your files or commands. Mods in your
         folder reload as soon as they change, and the agent may always edit that folder.
       </p>
     </section>

@@ -1,6 +1,7 @@
 {
   "_comment": "Skills G-Creation ships with. `npm run skills` downloads these folders at the pinned commits into bundled-skills/, which the installer includes. A path ending in /* takes every skill folder inside it. Only sources whose license allows redistribution are listed.",
   "sources": [
+    { "repo": "DietrichGebert/ponytail", "commit": "ebd8654c2c627f721eb8f9c0d1bd4090a29f9e10", "license": "MIT", "paths": ["skills/*"] },
     { "repo": "addyosmani/agent-skills", "commit": "57d90c8b288b6d87787e6451f24af6e095ef4488", "license": "MIT", "paths": ["skills/*"] },
     { "repo": "vercel-labs/skills", "commit": "fc1cc73bceaeba2ffa1d1d8f8a0096663f504c6b", "license": "MIT", "paths": ["skills/find-skills"] },
     { "repo": "Leonxlnx/taste-skill", "commit": "952435f63acece7d2fcb4b4d3c1786c1c43603e0", "license": "MIT", "paths": ["skills/taste-skill"] },

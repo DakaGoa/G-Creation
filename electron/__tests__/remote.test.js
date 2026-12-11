@@ -46,6 +46,22 @@ describe("RemoteServer", () => {
     expect(remote.runs.has("s1")).toBe(false);
   });
 
+  it("saves the model's side of a phone turn, so the next turn remembers it", () => {
+    const saved = [];
+    remote = new RemoteServer({ ...core, saveSession: (session) => saved.push(session), onSession: () => {} });
+    const messages = [{ role: "user", blocks: [] }, { role: "assistant", blocks: [] }];
+    remote.runs.set("s1", { session: { id: "s1", messages, transcript: [{ role: "user", content: "make hello.txt" }] } });
+    const transcript = [
+      { role: "user", content: "make hello.txt" },
+      { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "write_file", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "c1", content: "Created hello.txt" },
+      { role: "assistant", content: "Done." },
+    ];
+    remote.handleEvent("s1", { type: "transcript", transcript });
+    remote.handleEvent("s1", { type: "finished" });
+    expect(saved.at(-1).transcript).toEqual(transcript);
+  });
+
   it("stays off when stopped while it was still looking up Tailscale", async () => {
     remote = new RemoteServer(core);
     const pending = remote.start(port());
@@ -83,6 +99,22 @@ describe("pairing", () => {
     expect(paired.status).toBe(200);
     // 404 means the token got past the auth check to the route itself.
     expect((await call("GET", "/api/session/x", { token: paired.body.token })).status).toBe(404);
+  });
+
+  it("keeps a paired phone after a restart, saving only a hash of its token", async () => {
+    let saved = [];
+    const persisting = { ...core, session: () => null, isRunning: () => false, saveDevices: (list) => (saved = JSON.parse(JSON.stringify(list))) };
+    remote = new RemoteServer(persisting);
+    await remote.start(port());
+    const { body } = await call("POST", "/api/pair", { body: { code: remote.code } });
+    expect(saved).toHaveLength(1);
+    expect(JSON.stringify(saved)).not.toContain(body.token);
+    remote.stop();
+    remote = new RemoteServer({ ...persisting, savedDevices: () => saved });
+    await remote.start(port());
+    expect((await call("GET", "/api/session/x", { token: body.token })).status).toBe(404);
+    expect(remote.revoke(saved[0].id)).toBe(true);
+    expect(saved).toEqual([]);
   });
 
   it("locks pairing and changes the code after five wrong codes", async () => {

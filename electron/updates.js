@@ -55,5 +55,6 @@ export function startUpdates({ updater, currentVersion, ask, isBusy = () => fals
   void check();
   const timer = setInterval(check, everyMs);
   timer.unref?.();
-  return { check, install, stop: () => clearInterval(timer) };
+  // waitingForQuit: closing the window must then really quit, not hide in the tray, or the update never installs.
+  return { check, install, waitingForQuit: () => installOnQuit, stop: () => clearInterval(timer) };
 }

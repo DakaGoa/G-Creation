@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -71,17 +72,36 @@ export function writeFile(root, rel, content) {
   return { path: rel, created: !existed, bytes: Buffer.byteLength(content ?? ""), before, after: content ?? "" };
 }
 
-export function editFile(root, rel, oldString, newString, replaceAll = false) {
-  const full = safePath(root, rel);
-  if (!fs.existsSync(full)) throw new Error(`File not found: ${rel}`);
-  const before = fs.readFileSync(full, "utf8");
+/** The text after an edit, without writing it. Throws the same errors the edit would. */
+function applyEdit(before, oldString, newString, replaceAll) {
   if (!oldString) throw new Error("old_string is required");
   const occurrences = before.split(oldString).length - 1;
   if (occurrences === 0) throw new Error("old_string was not found in the file");
   if (occurrences > 1 && !replaceAll) throw new Error(`old_string appears ${occurrences} times; add more context or set replace_all`);
-  const after = replaceAll ? before.split(oldString).join(newString) : before.replace(oldString, newString);
+  // A function replacement keeps "$&" and friends in the new text literal.
+  const after = replaceAll ? before.split(oldString).join(newString) : before.replace(oldString, () => newString);
+  return { after, replacements: replaceAll ? occurrences : 1 };
+}
+
+export function editFile(root, rel, oldString, newString, replaceAll = false) {
+  const full = safePath(root, rel);
+  if (!fs.existsSync(full)) throw new Error(`File not found: ${rel}`);
+  const before = fs.readFileSync(full, "utf8");
+  const { after, replacements } = applyEdit(before, oldString, newString, replaceAll);
   fs.writeFileSync(full, after, "utf8");
-  return { path: rel, replacements: replaceAll ? occurrences : 1, before, after };
+  return { path: rel, replacements, before, after };
+}
+
+/** What a write_file or edit_file call would change, for the approval card. Null when it can't be worked out. */
+export function previewChange(root, name, args) {
+  try {
+    const full = safePath(root, args.path);
+    const before = fs.existsSync(full) ? fs.readFileSync(full, "utf8") : "";
+    const after = name === "write_file" ? String(args.content ?? "") : applyEdit(before, args.old_string, args.new_string, !!args.replace_all).after;
+    return { before: before.slice(0, 6000), after: after.slice(0, 6000) };
+  } catch {
+    return null;
+  }
 }
 
 export function listDir(root, rel = ".") {
@@ -135,8 +155,23 @@ function walk(root, dir, out, budget) {
 export function glob(root, pattern = "", limit = 300) {
   const files = [];
   walk(root, root, files, 6000);
-  const needle = String(pattern || "").replace(/\*/g, "").toLowerCase();
-  const matched = needle ? files.filter((f) => f.toLowerCase().includes(needle)) : files;
+  // "*" and "**/" stand for anything: the pieces between them must appear in order. Without "*" it is a plain substring.
+  // shortcut: "src/*.ts" also matches nested files; fine for finding files, swap in a real glob matcher if exact matches matter.
+  const raw = String(pattern || "").toLowerCase();
+  const pieces = raw.split(/\*+\/?/).filter(Boolean);
+  // With a wildcard, the text after the last "*" must end the path: "*.ts" is not "*.tsx".
+  const anchored = raw.includes("*") && !raw.endsWith("*") && pieces.length > 0;
+  const fits = (file) => {
+    const name = file.toLowerCase();
+    let at = 0;
+    for (const piece of pieces) {
+      at = name.indexOf(piece, at);
+      if (at < 0) return false;
+      at += piece.length;
+    }
+    return !anchored || name.endsWith(pieces.at(-1));
+  };
+  const matched = files.filter(fits);
   return { files: matched.slice(0, limit), total: matched.length };
 }
 
@@ -204,6 +239,16 @@ export function htmlToText(html) {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   return { title, text };
+}
+
+/** The host of an http(s) URL, lowercased, or "" for anything else (a local file, a typo). */
+export function webHost(url) {
+  try {
+    const parsed = new URL(String(url || "").trim());
+    return /^https?:$/.test(parsed.protocol) ? parsed.hostname.toLowerCase() : "";
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -296,10 +341,8 @@ export function killBackground() {
   backgroundChildren.clear();
 }
 
-export function runCommand(root, command, timeoutOrOptions = 120_000, onDataArg) {
-  const options =
-    typeof timeoutOrOptions === "number" ? { timeoutMs: timeoutOrOptions, onData: onDataArg } : timeoutOrOptions || {};
-  const onData = options.onData || onDataArg;
+export function runCommand(root, command, options = {}) {
+  const onData = options.onData;
   const background = !!options.background;
   const signal = options.signal;
   const timeoutMs = Math.min(30 * 60_000, Math.max(1000, Number(options.timeoutMs) || 120_000));
@@ -417,7 +460,7 @@ function copyName(key) {
  * resolved through safePath, so a bad manifest cannot write outside the project
  * and the trusted folders. A file in a folder that is no longer trusted is skipped.
  */
-export function revertCheckpoint(root, dir) {
+export function revertCheckpoint(root, dir, only) {
   const manifestPath = path.join(dir, "manifest.json");
   let manifest = [];
   try {
@@ -429,7 +472,10 @@ export function revertCheckpoint(root, dir) {
   const restored = [];
   const removed = [];
   const skipped = [];
-  for (const entry of manifest) {
+  // `only`: one file, as turnFiles lists it; the rest of the turn stays undoable.
+  const picked = only ? manifest.filter((entry) => entry?.path === only) : manifest;
+  if (only && !picked.length) return { ok: false, restored, removed, reason: "Not in this checkpoint." };
+  for (const entry of picked) {
     if (!entry || typeof entry.path !== "string") continue;
     let full;
     try {
@@ -457,19 +503,21 @@ export function revertCheckpoint(root, dir) {
     restored.push(entry.path);
   }
   // Undone once: a second undo would overwrite whatever the user changed since. The snapshot stays on disk.
+  const rest = manifest.filter((entry) => !picked.includes(entry));
   try {
-    fs.renameSync(manifestPath, path.join(dir, "manifest.undone.json"));
+    if (rest.length) fs.writeFileSync(manifestPath, JSON.stringify(rest, null, 2), "utf8");
+    else fs.renameSync(manifestPath, path.join(dir, "manifest.undone.json"));
   } catch {}
   return { ok: true, restored, removed, skipped };
 }
 
 /** Runs git without a shell, so a file or branch name can never be read as a command. */
-export function git(cwd, args, timeout = 180_000) {
+export function git(cwd, args, timeout = 180_000, env = {}) {
   return new Promise((resolve) => {
     execFile(
       "git",
       args,
-      { cwd, windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } },
+      { cwd, windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...env } },
       (error, stdout, stderr) => {
         resolve({ ok: !error, stdout: stdout || "", output: `${stdout || ""}${stderr || ""}`.trim(), code: error?.code ?? 0 });
       },
@@ -494,4 +542,107 @@ export async function gitInfo(root) {
 
 export async function gitDiff(root, file) {
   return (await git(root, file ? ["diff", "--", file] : ["diff"], 60_000)).stdout;
+}
+
+/* ---------------------- undo for what commands change ---------------------- */
+
+/**
+ * The project's files as a git tree, written through a temporary index: the real index,
+ * branches and history are never touched. Null outside a git repo or if git fails.
+ * shortcut: files git ignores (node_modules, build output) are not in it, so undo can't bring those back.
+ */
+export async function gitSnapshot(root) {
+  const [top, indexPath] = await Promise.all([
+    git(root, ["rev-parse", "--show-toplevel"], 15_000),
+    git(root, ["rev-parse", "--git-path", "index"], 15_000),
+  ]);
+  if (!top.ok || !indexPath.ok) return null;
+  const temp = path.join(os.tmpdir(), `g-creation-index-${process.pid}-${crypto.randomUUID()}`);
+  try {
+    // A copy of the real index lets git skip rehashing every file that hasn't changed.
+    const real = path.resolve(root, indexPath.stdout.trim());
+    if (fs.existsSync(real)) fs.copyFileSync(real, temp);
+    const env = { GIT_INDEX_FILE: temp };
+    if (!(await git(root, ["add", "-A", "--", "."], 300_000, env)).ok) return null;
+    const tree = await git(root, ["write-tree"], 60_000, env);
+    return tree.ok ? { top: top.stdout.trim(), tree: tree.stdout.trim() } : null;
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+/** Save what changed in the project between two snapshots, so the turn can be undone. */
+export async function recordGitChanges(root, dir, before, after) {
+  if (!before || !after || before.tree === after.tree) return;
+  const res = await git(before.top, ["diff", "--name-status", "-z", "--no-renames", before.tree, after.tree], 60_000);
+  if (!res.ok) return;
+  // Only the project: in a subfolder of a repo, the rest of the repo is the user's business.
+  const prefix = path.relative(path.resolve(before.top), path.resolve(root)).split(path.sep).join("/");
+  const parts = res.stdout.split("\0").filter(Boolean);
+  const files = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const file = parts[i + 1];
+    if (!prefix || file.startsWith(`${prefix}/`)) files.push({ status: parts[i][0], path: file });
+  }
+  if (!files.length) return;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "git.json"), JSON.stringify({ top: before.top, prefix, tree: before.tree, files }, null, 2), "utf8");
+}
+
+const projectPath = (record, file) => (record.prefix ? file.slice(record.prefix.length + 1) : file);
+
+function readJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** Every file a turn changed that can still be undone: written by the agent, or changed by its commands. */
+export function turnFiles(dir) {
+  const files = new Map();
+  const manifest = readJson(path.join(dir, "manifest.json"));
+  for (const item of Array.isArray(manifest) ? manifest : []) {
+    if (typeof item?.path === "string") files.set(item.path, { path: item.path, created: !!item.created });
+  }
+  const record = readJson(path.join(dir, "git.json"));
+  for (const item of Array.isArray(record?.files) ? record.files : []) {
+    const rel = projectPath(record, item.path);
+    if (!files.has(rel)) files.set(rel, { path: rel, created: item.status === "A" });
+  }
+  return [...files.values()];
+}
+
+/** Put back what a turn's commands changed: changed and deleted files return, new files go. */
+export async function revertGitChanges(dir, only) {
+  const file = path.join(dir, "git.json");
+  const record = readJson(file);
+  if (!record?.top || !record?.tree || !Array.isArray(record.files)) return { ok: false, restored: [], removed: [] };
+  const top = path.resolve(record.top);
+  const restored = [];
+  const removed = [];
+  const picked = only ? record.files.filter((item) => projectPath(record, item.path) === only) : record.files;
+  if (only && !picked.length) return { ok: false, restored, removed };
+  const back = picked.filter((item) => item.status !== "A").map((item) => item.path);
+  if (back.length) {
+    // From a file, not argv: a big turn can change more paths than a Windows command line holds.
+    const list = path.join(dir, "restore-paths.txt");
+    fs.writeFileSync(list, back.map((item) => `:(literal)${item}`).join("\0"), "utf8");
+    const res = await git(top, ["restore", `--source=${record.tree}`, "--worktree", `--pathspec-from-file=${list}`, "--pathspec-file-nul"], 120_000);
+    fs.rmSync(list, { force: true });
+    if (!res.ok) return { ok: false, restored, removed, reason: res.output || "git could not restore the files." };
+    restored.push(...back.map((item) => projectPath(record, item)));
+  }
+  for (const item of picked.filter((entry) => entry.status === "A")) {
+    const full = path.resolve(top, item.path);
+    if (!inside(top, full)) continue;
+    fs.rmSync(full, { force: true });
+    removed.push(projectPath(record, item.path));
+  }
+  // Undone once, like the file checkpoint.
+  const rest = record.files.filter((item) => !picked.includes(item));
+  if (rest.length) fs.writeFileSync(file, JSON.stringify({ ...record, files: rest }, null, 2), "utf8");
+  else fs.renameSync(file, path.join(dir, "git.undone.json"));
+  return { ok: true, restored, removed };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ChevronDown, ChevronRight, File, FileWarning, Folder, FolderOpen, GitBranch, RefreshCw, Save, X,
+  ChevronDown, ChevronRight, ExternalLink, File, FileWarning, Folder, FolderOpen, GitBranch, RefreshCw, Save, SquareTerminal, X,
 } from "lucide-react";
 import { useStore } from "@/state/store";
 import type { FileNode, GitStatus } from "@/types";
@@ -68,10 +68,20 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
 }
 
 function FilesPane() {
-  const { active, openFile, saveFile, closeFile } = useStore();
+  const { active, openFile, saveFile, closeFile, toast } = useStore();
   const [tree, setTree] = useState<FileNode[]>([]);
   const [loading, setLoading] = useState(false);
   const bridge = window.gcreation!;
+
+  const openInEditor = async (line = 1) => {
+    if (!active || !openFile) return;
+    if (!(await bridge.system.openInEditor({ root: active.projectPath, rel: openFile.path, line }))) {
+      toast("Could not open VS Code", "Is it installed? It opens files through vscode:// links.", "error");
+    }
+  };
+  const openTerminal = async () => {
+    if (active && !(await bridge.system.openTerminal(active.projectPath))) toast("Could not open a terminal", undefined, "error");
+  };
 
   const refresh = async () => {
     if (!active) return;
@@ -103,6 +113,7 @@ function FilesPane() {
             <span className="mono file-path">{openFile.path}</span>
             <div className="file-actions">
               {openFile.dirty && <span className="dirty-dot" title="Unsaved changes" />}
+              <button className="icon-btn tiny" onClick={() => void openInEditor()} aria-label="Open in VS Code" title="Open in VS Code" type="button"><ExternalLink size={13} /></button>
               <button className="icon-btn tiny" onClick={() => void saveFile()} aria-label="Save file" type="button"><Save size={13} /></button>
               <button className="icon-btn tiny" onClick={closeFile} aria-label="Close file" type="button"><X size={13} /></button>
             </div>
@@ -111,7 +122,9 @@ function FilesPane() {
             <div className="code-lines">
               {openFile.content.split("\n").map((line, index) => (
                 <div key={index} className="code-line">
-                  <span className="line-no">{index + 1}</span>
+                  <button className="line-no" onClick={() => void openInEditor(index + 1)} title="Open in VS Code at this line" tabIndex={-1} type="button">
+                    {index + 1}
+                  </button>
                   <span className="line-text">{line || " "}</span>
                 </div>
               ))}
@@ -122,9 +135,14 @@ function FilesPane() {
         <>
           <div className="panel-head">
             <span>Explorer</span>
-            <button className={`icon-btn tiny ${loading ? "spin" : ""}`} onClick={() => void refresh()} aria-label="Refresh files" type="button">
-              <RefreshCw size={12} />
-            </button>
+            <span className="panel-head-actions">
+              <button className="icon-btn tiny" onClick={() => void openTerminal()} aria-label="Open a terminal in the project" title="Open a terminal in the project" type="button">
+                <SquareTerminal size={12} />
+              </button>
+              <button className={`icon-btn tiny ${loading ? "spin" : ""}`} onClick={() => void refresh()} aria-label="Refresh files" type="button">
+                <RefreshCw size={12} />
+              </button>
+            </span>
           </div>
           <div className="tree">
             {tree.map((node) => <TreeNode key={node.path} node={node} depth={0} />)}

@@ -1,7 +1,9 @@
+import fs from "node:fs";
 import path from "node:path";
 import * as tools from "./tools.js";
 import {
   CONTEXT_BUDGET_TOKENS,
+  answerToolCalls,
   backoffMs,
   fitTranscript,
   priceUsage,
@@ -256,6 +258,30 @@ const USE_SKILL_DEF = {
   },
 };
 
+const RULE_FILES = ["AGENTS.md", "CLAUDE.md"];
+const MAX_RULES_CHARS = 20_000;
+
+/** The rules a project keeps for coding agents, read every turn so an edit to them applies at once. */
+export function projectRules(root) {
+  if (!root) return "";
+  const seen = new Set();
+  const parts = [];
+  for (const name of RULE_FILES) {
+    let text = "";
+    try {
+      text = fs.readFileSync(path.join(root, name), "utf8").trim();
+    } catch {
+      continue;
+    }
+    // Many repos keep one file as a copy of the other; once is enough.
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    const clipped = text.length > MAX_RULES_CHARS ? `${text.slice(0, MAX_RULES_CHARS)}\n[${name} continues; the rest was left out]` : text;
+    parts.push(`Project instructions from ${name} (follow them unless the user says otherwise):\n${clipped}`);
+  }
+  return parts.join("\n\n");
+}
+
 function systemPrompt(session) {
   const root = session.projectPath || "";
   let listing = "";
@@ -288,6 +314,7 @@ function systemPrompt(session) {
     "- Ask the user only when blocked by missing information or an irreversible decision.",
     "",
     listing ? `Top-level project entries:\n${listing}` : "",
+    projectRules(root),
   ]
     .filter(Boolean)
     .join("\n");
@@ -307,6 +334,21 @@ export function parseToolCalls(calls) {
     });
 }
 
+/** The project's own check, run when the agent says it is done. Returns the output if it failed, else null. */
+async function runProjectCheck(command, root, emit, signal) {
+  const id = `check-${Date.now()}`;
+  const name = "project_check";
+  emit({ type: "tool", phase: "start", id, name, args: { command } });
+  const res = await tools.runCommand(root, command, {
+    timeoutMs: 10 * 60_000,
+    signal,
+    onData: (chunk) => emit({ type: "tool", phase: "output", id, name, chunk }),
+  });
+  const output = tools.clip(`${res.output || "(no output)"}\n[exit ${res.code ?? "?"}]`);
+  emit({ type: "tool", phase: "end", id, name, ok: res.ok, result: output });
+  return res.ok ? null : output;
+}
+
 export async function executeTool(call, session, emit, approve, options) {
   const root = session.projectPath;
   const name = call.name;
@@ -314,10 +356,16 @@ export async function executeTool(call, session, emit, approve, options) {
   emit({ type: "tool", phase: "start", id: call.id, name, args });
 
   const mcpDef = name.startsWith("mcp__") ? (options.mcpDefs || []).find((def) => def.functionName === name) : null;
+  // A page fetch can carry data out (a secret in the query string), so it asks like a command does,
+  // unless the user allowed that site.
+  const host = name === "web_fetch" ? tools.webHost(args.url) : "";
+  const sendsOut = !!host && !(options.allowedSites || []).includes(host);
   const needsApproval =
-    (mcpDef ? !mcpDef.autoApprove : ["write_file", "edit_file", "run_command"].includes(name)) && !settingsAuto(options);
+    (mcpDef ? !mcpDef.autoApprove : sendsOut || ["write_file", "edit_file", "run_command"].includes(name)) && !settingsAuto(options);
   if (needsApproval) {
-    emit({ type: "tool", phase: "awaiting", id: call.id, name, args });
+    // A file change shows its diff on the approval card, so the user sees what they are allowing.
+    const preview = name === "write_file" || name === "edit_file" ? tools.previewChange(root, name, args) : null;
+    emit({ type: "tool", phase: "awaiting", id: call.id, name, args, ...(preview ? { meta: preview } : {}) });
     const decision = await approve({ id: call.id, name, args });
     if (decision !== "allow" && decision !== "always") {
       const result = { ok: false, result: "The user declined this action." };
@@ -411,6 +459,8 @@ export async function executeTool(call, session, emit, approve, options) {
       return result;
     }
     if (name === "run_command") {
+      // Approved and about to run: the moment to snapshot the project so undo covers what this command changes.
+      await options.beforeCommand?.();
       const background = !!args.background;
       const timeoutMs = Math.round(Math.min(1800, Math.max(5, Number(args.timeout_seconds) || 120)) * 1000);
       // A background command outlives this call; its later output would land in whatever message is last.
@@ -763,7 +813,7 @@ async function streamCompletion({ baseUrl, apiKey, model, messages, tools, signa
   return { content, reasoning, toolCalls: parseToolCalls(toolCalls), usage };
 }
 
-export async function runAgent({ session, settings, emit, approve, signal, onTranscript, mcp, skills, checkpointDir }) {
+export async function runAgent({ session, settings, emit, approve, signal, onTranscript, mcp, skills, checkpointDir, beforeCommand }) {
   const provider = settings.provider || {};
   if (!provider.apiKeyEnc && !provider.apiKey) {
     emit({
@@ -795,7 +845,8 @@ export async function runAgent({ session, settings, emit, approve, signal, onTra
     : "";
   const transcript = [
     { role: "system", content: [systemPrompt(session), mcpNote, skillsNote].filter(Boolean).join("\n\n") },
-    ...(session.transcript || []),
+    // Mends chats an older version left with unanswered tool calls; the mended copy is what gets saved.
+    ...answerToolCalls(session.transcript || []),
   ];
   const toolList = TOOL_DEFS.concat(
     skillsNote ? [USE_SKILL_DEF] : [],
@@ -811,6 +862,12 @@ export async function runAgent({ session, settings, emit, approve, signal, onTra
   const googleState = { interactionId: null, pendingResults: null };
 
   emit({ type: "context", tokens: transcriptTokens(transcript), budget: CONTEXT_BUDGET_TOKENS, dropped: 0, trimmed: 0 });
+
+  // The user's check for this project (e.g. "npm test"): it runs when the agent finishes a turn that changed something.
+  // A failure goes back to the agent once; the check then runs one more time to show whether the fix worked.
+  const checkCommand = String(settings.checkCommands?.[session.projectPath] || "").trim();
+  let changed = false;
+  let checkRuns = 0;
 
   let hitStepLimit = false;
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -897,21 +954,42 @@ export async function runAgent({ session, settings, emit, approve, signal, onTra
     onTranscript?.(transcript.slice(1));
 
     if (!result.toolCalls.length) {
+      if (checkCommand && changed && checkRuns < 2 && !signal?.aborted) {
+        checkRuns += 1;
+        changed = false;
+        const failure = await runProjectCheck(checkCommand, session.projectPath, emit, signal);
+        if (failure && checkRuns === 1 && !signal?.aborted) {
+          transcript.push({
+            role: "user",
+            content: `The project check \`${checkCommand}\` failed after your changes:\n\n${failure}\n\nFix the cause. The check runs again when you finish.`,
+          });
+          onTranscript?.(transcript.slice(1));
+          continue;
+        }
+      }
       emit({ type: "done", usage: usageTotal });
       return;
     }
 
     const toolResults = [];
     for (const call of result.toolCalls) {
-      if (signal?.aborted) break;
+      // Every call needs an answer: a call left unanswered makes the provider reject the whole chat from now on.
+      if (signal?.aborted) {
+        transcript.push({ role: "tool", tool_call_id: call.id, name: call.name, content: "Not run: the user stopped the turn." });
+        continue;
+      }
       const outcome = await executeTool(call, session, emit, approve, {
         autoAccept: settings.autoAccept,
+        allowedSites: settings.allowedSites,
         mcpDefs,
         callMcp: mcp?.call,
         skills: skills?.load ? skills : null,
-        checkpointDir: checkpointDir,
+        checkpointDir,
+        beforeCommand,
         signal,
       });
+      // shortcut: any command counts as a change, even a read-only one; a cheap check that runs once too often is fine.
+      if (outcome.ok && ["write_file", "edit_file", "run_command"].includes(call.name)) changed = true;
       toolResults.push({ call, result: outcome.result });
       transcript.push({
         role: "tool",
@@ -939,6 +1017,3 @@ export async function runAgent({ session, settings, emit, approve, signal, onTra
   }
   emit({ type: "done", usage: usageTotal });
 }
-
-export const toolDefinitions = TOOL_DEFS;
-export { path };

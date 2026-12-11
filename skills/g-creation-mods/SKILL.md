@@ -127,7 +127,7 @@ addEventListener("message", (event) => {
   const msg = event.data;
   if (!msg || msg.source !== "g-creation") return;
   if (msg.type === "state") {
-    // msg.theme: "dark" | "light" | "cream"; msg.accent: a CSS color, usually "#rrggbb";
+    // msg.theme: "dark" | "light" | "paper" | "cream" | "nebula" | "solar"; msg.accent: a CSS color, usually "#rrggbb";
     // msg.busy: true while the agent is working
   }
   if (msg.type === "pointer") {

@@ -1,4 +1,6 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /**
@@ -58,6 +60,84 @@ const isDir = (file) => {
     return false;
   }
 };
+
+/* -------------------------------- install --------------------------------- */
+
+const MAX_DOWNLOAD = 50 * 1024 * 1024;
+
+/** Windows 10 and later ship bsdtar as tar, which unpacks zips and refuses paths that climb out with "..". */
+function unzip(zipFile, dir) {
+  return new Promise((resolve, reject) => {
+    execFile("tar", ["-xf", zipFile, "-C", dir], { windowsHide: true, timeout: 120_000 }, (error) =>
+      error ? reject(new Error("Could not open this zip file.")) : resolve(),
+    );
+  });
+}
+
+/** A link inside a mod could point the mod's files at anything on the PC; mods never need one. */
+function hasLink(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) return true;
+    if (entry.isDirectory() && hasLink(path.join(dir, entry.name))) return true;
+  }
+  return false;
+}
+
+/**
+ * Install a mod from a .zip into the user's mods folder. mod.json may sit at the top of the zip or one folder
+ * down (GitHub's zips wrap everything in "<repo>-<branch>/"). An existing mod is never overwritten: the new one
+ * gets a numbered folder. Returns the folder name; the mod stays off until the user turns it on.
+ */
+export async function installZip(zipFile, userDir) {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "g-creation-mod-"));
+  try {
+    await unzip(zipFile, temp);
+    const top = fs.readdirSync(temp, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    const source = exists(path.join(temp, "mod.json"))
+      ? temp
+      : top.map((entry) => path.join(temp, entry.name)).find((dir) => exists(path.join(dir, "mod.json")));
+    if (!source) throw new Error("This zip has no mod.json, so it isn't a G-Creation mod.");
+    if (hasLink(source)) throw new Error("This mod contains file links, which mods can't use.");
+    let label = "";
+    try {
+      label = String(JSON.parse(fs.readFileSync(path.join(source, "mod.json"), "utf8")).name || "");
+    } catch {}
+    const base =
+      (label || path.basename(source === temp ? zipFile : source, ".zip")).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) ||
+      "mod";
+    fs.mkdirSync(userDir, { recursive: true });
+    let folder = base;
+    for (let n = 2; fs.existsSync(path.join(userDir, folder)); n++) folder = `${base}-${n}`;
+    fs.cpSync(source, path.join(userDir, folder), { recursive: true });
+    return folder;
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/** Download a mod zip from an https link, or a GitHub repository page (its default branch as a zip). */
+export async function downloadZip(url, file) {
+  const raw = String(url || "").trim();
+  const repo = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(raw);
+  const target = repo ? `https://codeload.github.com/${repo[1]}/${repo[2]}/zip/HEAD` : raw;
+  if (!/^https:\/\//i.test(target)) throw new Error("Use an https link to a .zip file or a GitHub repository.");
+  let response;
+  try {
+    response = await fetch(target, { redirect: "follow", signal: AbortSignal.timeout(60_000) });
+  } catch (error) {
+    throw new Error(`Could not download the mod: ${error?.message || error}`);
+  }
+  if (!response.ok || !response.body) throw new Error(`Could not download the mod: HTTP ${response.status}.`);
+  // Read with a cap: a link must not be able to fill the disk or memory.
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > MAX_DOWNLOAD) throw new Error("This download is over 50 MB, too big for a mod.");
+    chunks.push(chunk);
+  }
+  fs.writeFileSync(file, Buffer.concat(chunks));
+}
 
 /** Every mod in the built-in and user folders, sorted by folder. A broken mod.json is listed with its error. */
 export function scan({ builtinDir, userDir }) {

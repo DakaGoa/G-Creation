@@ -8,7 +8,6 @@ export const DEFAULT_SETTINGS: Settings = {
   density: "comfortable",
   autoAccept: false,
   showRightPanel: true,
-  notificationSound: "none",
   provider: { id: "freellmapi", label: "FreeLLMAPI", baseUrl: "http://127.0.0.1:31415/v1", model: "auto" },
   providerHasKey: false,
   recentModels: [],

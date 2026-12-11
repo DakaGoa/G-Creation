@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  checkpoint, clip, decodeEntities, git, gitDiff, gitInfo, htmlToText, readFile, revertCheckpoint, runCommand, safePath, setTrustedFolders,
+  checkpoint, clip, decodeEntities, editFile, git, gitDiff, gitInfo, gitSnapshot, glob, htmlToText, previewChange, readFile, recordGitChanges,
+  revertCheckpoint, revertGitChanges, runCommand, safePath, setTrustedFolders, turnFiles,
 } from "../tools.js";
 
 let root;
@@ -83,6 +84,90 @@ describe("trusted folders", () => {
     expect(result.skipped).toEqual([file.split(path.sep).join("/")]);
     expect(fs.readFileSync(file, "utf8")).toBe("after");
     expect(fs.readdirSync(root)).toEqual([".checkpoint"]);
+  });
+});
+
+describe("glob", () => {
+  it("treats * and **/ as wildcards and plain text as a substring", () => {
+    fs.mkdirSync(path.join(root, "src", "lib"), { recursive: true });
+    for (const file of ["src/App.tsx", "src/lib/util.ts", "src/lib/util.test.ts"]) fs.writeFileSync(path.join(root, file), "x");
+    const find = (pattern) => glob(root, pattern).files.sort();
+    expect(find("**/*.tsx")).toEqual(["src/App.tsx"]);
+    expect(find("src/**/*.ts")).toEqual(["src/lib/util.test.ts", "src/lib/util.ts"]);
+    expect(find("*.test.ts")).toEqual(["src/lib/util.test.ts"]);
+    expect(find("*.ts")).not.toContain("src/App.tsx");
+    expect(find("util")).toEqual(["src/lib/util.test.ts", "src/lib/util.ts"]);
+    expect(find("")).toHaveLength(3);
+  });
+});
+
+describe("previewChange", () => {
+  it("shows an edit before it happens and leaves the file alone", () => {
+    fs.writeFileSync(path.join(root, "a.txt"), "one two");
+    expect(previewChange(root, "edit_file", { path: "a.txt", old_string: "two", new_string: "2" })).toEqual({ before: "one two", after: "one 2" });
+    expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("one two");
+    expect(previewChange(root, "write_file", { path: "new.txt", content: "hi" })).toEqual({ before: "", after: "hi" });
+    expect(previewChange(root, "edit_file", { path: "a.txt", old_string: "missing", new_string: "x" })).toBeNull();
+  });
+
+  it("writes $ patterns in the new text literally", () => {
+    fs.writeFileSync(path.join(root, "r.js"), "x = a;");
+    editFile(root, "r.js", "a", "s.replace(/b/, '$&$&')");
+    expect(fs.readFileSync(path.join(root, "r.js"), "utf8")).toBe("x = s.replace(/b/, '$&$&');");
+  });
+});
+
+describe("undo for what commands change", () => {
+  it("brings back edited and deleted files, removes new ones, and leaves git's own index alone", async () => {
+    const turn = fs.mkdtempSync(path.join(os.tmpdir(), "gc-turn-"));
+    try {
+      expect((await git(root, ["init", "-q"])).ok).toBe(true);
+      fs.writeFileSync(path.join(root, "a.txt"), "one");
+      fs.writeFileSync(path.join(root, "gone.txt"), "keep me");
+      const before = await gitSnapshot(root);
+      // What a command such as a code generator might do.
+      fs.writeFileSync(path.join(root, "a.txt"), "two");
+      fs.rmSync(path.join(root, "gone.txt"));
+      fs.writeFileSync(path.join(root, "new.txt"), "x");
+      await recordGitChanges(root, turn, before, await gitSnapshot(root));
+      expect(turnFiles(turn).map((file) => file.path).sort()).toEqual(["a.txt", "gone.txt", "new.txt"]);
+
+      const result = await revertGitChanges(turn);
+      expect(result.ok).toBe(true);
+      expect(fs.readFileSync(path.join(root, "a.txt"), "utf8")).toBe("one");
+      expect(fs.readFileSync(path.join(root, "gone.txt"), "utf8")).toBe("keep me");
+      expect(fs.existsSync(path.join(root, "new.txt"))).toBe(false);
+      expect(turnFiles(turn)).toEqual([]);
+      expect((await git(root, ["ls-files"])).stdout).toBe("");
+    } finally {
+      fs.rmSync(turn, { recursive: true, force: true });
+    }
+  });
+
+  it("undoes one file and keeps the rest of the turn undoable", async () => {
+    const turn = fs.mkdtempSync(path.join(os.tmpdir(), "gc-turn-"));
+    const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
+    try {
+      expect((await git(root, ["init", "-q"])).ok).toBe(true);
+      fs.writeFileSync(path.join(root, "a.txt"), "a1");
+      fs.writeFileSync(path.join(root, "b.txt"), "b1");
+      const before = await gitSnapshot(root);
+      checkpoint(root, "a.txt", turn); // the agent writes a.txt
+      fs.writeFileSync(path.join(root, "a.txt"), "a2");
+      fs.writeFileSync(path.join(root, "b.txt"), "b2"); // a command changes b.txt
+      await recordGitChanges(root, turn, before, await gitSnapshot(root));
+
+      expect(revertCheckpoint(root, turn, "a.txt").ok).toBe(true);
+      expect((await revertGitChanges(turn, "a.txt")).ok).toBe(true);
+      expect([read("a.txt"), read("b.txt")]).toEqual(["a1", "b2"]);
+      expect(turnFiles(turn).map((file) => file.path)).toEqual(["b.txt"]);
+
+      expect((await revertGitChanges(turn)).ok).toBe(true);
+      expect(read("b.txt")).toBe("b1");
+      expect(turnFiles(turn)).toEqual([]);
+    } finally {
+      fs.rmSync(turn, { recursive: true, force: true });
+    }
   });
 });
 

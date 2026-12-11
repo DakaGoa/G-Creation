@@ -2,9 +2,19 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp, FilePlus2, FolderTree, Loader2, Paperclip, Settings2, Square, Terminal, X, Zap,
 } from "lucide-react";
-import { useStore } from "@/state/store";
+import { useStore, type ImageAttachment } from "@/state/store";
 
 type Attachment = { name: string; path: string; size: number };
+
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+
+const readDataUrl = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 
 const COMMANDS = [
   { name: "/new", description: "Start a new session" },
@@ -23,6 +33,7 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
   const [value, setValue] = useState("");
   const [mode, setMode] = useState<"prompt" | "shell">("prompt");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [images, setImages] = useState<ImageAttachment[]>([]);
   const [menu, setMenu] = useState<"model" | null>(null);
   const [providerModels, setProviderModels] = useState<string[]>([]);
   const [mention, setMention] = useState<{ query: string; index: number } | null>(null);
@@ -32,6 +43,8 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
   const sessionId = active?.id ?? null;
   const isRunning = sessionId ? !!running[sessionId] : false;
   const pending = sessionId ? queue[sessionId] || [] : [];
+  // Live from this run, else as saved with the chat.
+  const usage = (sessionId && context[sessionId]) || active?.context || null;
   const project = projects.find((p) => p.id === settings.lastProject) ?? projects[0] ?? null;
 
   const slashQuery = value.startsWith("/") && !value.includes(" ") ? value.slice(1).toLowerCase() : null;
@@ -61,12 +74,55 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
   const reset = () => {
     setValue("");
     setAttachments([]);
+    setImages([]);
     setMention(null);
   };
 
+  const addAttachments = (files: Attachment[]) =>
+    setAttachments((prev) => {
+      const merged = [...prev];
+      for (const file of files) if (!merged.some((p) => p.path === file.path)) merged.push(file);
+      return merged.slice(0, 8);
+    });
+
+  /** Pictures go to the model as images (if it can see); other files as text. */
+  const addImage = async (load: Promise<{ name: string; dataUrl: string; note?: string }>) => {
+    try {
+      const image = await load;
+      if (!image.dataUrl) return toast(`Can't attach ${image.name}`, image.note, "error");
+      setImages((prev) => [...prev, { name: image.name, dataUrl: image.dataUrl }].slice(0, 6));
+    } catch (error: any) {
+      toast("Can't attach that image", error?.message, "error");
+    }
+  };
+
+  /** Dropped or pasted files. A pasted screenshot has no path, so it is read here. */
+  const addFiles = async (files: File[]) => {
+    const bridge = window.gcreation!;
+    const others: Attachment[] = [];
+    for (const file of files) {
+      const full = bridge.attachments.pathFor(file);
+      if (file.type.startsWith("image/") || IMAGE_FILE.test(file.name)) {
+        await addImage(full ? bridge.attachments.image(full) : readDataUrl(file).then((url) => bridge.attachments.imageData(url)).then((image) => ({ ...image, name: file.name || image.name })));
+      } else if (full) others.push({ name: file.name, path: full, size: file.size });
+      else toast(`Can't attach ${file.name || "that"}`, "Only files saved on this PC can be attached.", "error");
+    }
+    if (others.length) addAttachments(others);
+    inputRef.current?.focus();
+  };
+
+  // Files dropped anywhere on the window arrive here (the store turns dropped folders into projects).
+  const addFilesRef = useRef(addFiles);
+  addFilesRef.current = addFiles;
+  useEffect(() => {
+    const onDrop = (event: Event) => void addFilesRef.current((event as CustomEvent<File[]>).detail);
+    window.addEventListener("gcreation:drop-files", onDrop);
+    return () => window.removeEventListener("gcreation:drop-files", onDrop);
+  }, []);
+
   const submit = async () => {
     const text = value.trim();
-    if (!text && !attachments.length) return;
+    if (!text && !attachments.length && !images.length) return;
 
     if (text.startsWith("/") && slashMatches.length && !text.includes(" ")) {
       const command = slashMatches[slashIndex] ?? slashMatches[0];
@@ -85,13 +141,13 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
       const created = createSession(chosen.id);
       if (!created) return;
       reset();
-      await send(created.id, text, { mode, attachments });
+      await send(created.id, text, { mode, attachments, images });
       return;
     }
 
     if (!sessionId) return;
     reset();
-    await send(sessionId, text, { mode, attachments });
+    await send(sessionId, text, { mode, attachments, images });
   };
 
   const runCommand = async (name: string) => {
@@ -114,13 +170,11 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
   };
 
   const attach = async () => {
-    const picked = await window.gcreation!.attachments.pick();
+    const bridge = window.gcreation!;
+    const picked = await bridge.attachments.pick();
     if (!picked.length) return;
-    setAttachments((prev) => {
-      const merged = [...prev];
-      for (const file of picked) if (!merged.some((p) => p.path === file.path)) merged.push(file);
-      return merged.slice(0, 8);
-    });
+    for (const file of picked.filter((item) => IMAGE_FILE.test(item.name))) await addImage(bridge.attachments.image(file.path));
+    addAttachments(picked.filter((item) => !IMAGE_FILE.test(item.name)));
   };
 
   const insertMention = (path: string) => {
@@ -203,8 +257,16 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
         </div>
       )}
 
-      {attachments.length > 0 && (
+      {attachments.length + images.length > 0 && (
         <div className="attachment-bar">
+          {images.map((image, index) => (
+            <span key={`${image.name}-${index}`} className="attachment-chip">
+              <img className="attachment-thumb" src={image.dataUrl} alt="" /> {image.name}
+              <button onClick={() => setImages((prev) => prev.filter((_, at) => at !== index))} aria-label={`Remove ${image.name}`} type="button">
+                <X size={11} />
+              </button>
+            </span>
+          ))}
           {attachments.map((file) => (
             <span key={file.path} className="attachment-chip">
               <FilePlus2 size={12} /> {file.name}
@@ -224,6 +286,12 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
           value={value}
           onChange={(e) => onInput(e.target.value)}
           onKeyDown={onKeyDown}
+          onPaste={(event) => {
+            const pasted = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
+            if (!pasted.length) return;
+            event.preventDefault();
+            void addFiles(pasted);
+          }}
           placeholder={
             mode === "shell"
               ? "Run a command in this project…"
@@ -345,7 +413,7 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
               <Square size={13} />
             </button>
           ) : (
-            <button className="send-btn" onClick={() => void submit()} disabled={!value.trim() && !attachments.length} type="button" title="Send">
+            <button className="send-btn" onClick={() => void submit()} disabled={!value.trim() && !attachments.length && !images.length} type="button" title="Send">
               {isRunning ? <Loader2 size={15} className="spin" /> : <ArrowUp size={16} />}
             </button>
           )}
@@ -358,11 +426,11 @@ export function Composer({ variant }: { variant: "home" | "session" }) {
         </div>
       )}
 
-      {variant === "session" && sessionId && context[sessionId] && (
+      {variant === "session" && usage && (
         <div className="composer-footnote" title="How much of the model's context window this conversation fills">
-          Context {Math.round(context[sessionId].tokens / 1000)}k of {Math.round(context[sessionId].budget / 1000)}k tokens
-          {` (${Math.min(100, Math.round((context[sessionId].tokens / context[sessionId].budget) * 100))}%)`}
-          {context[sessionId].dropped > 0 && ` · ${context[sessionId].dropped} older messages left out to fit`}
+          Context {Math.round(usage.tokens / 1000)}k of {Math.round(usage.budget / 1000)}k tokens
+          {` (${Math.min(100, Math.round((usage.tokens / usage.budget) * 100))}%)`}
+          {usage.dropped > 0 && ` · ${usage.dropped} older messages left out to fit`}
         </div>
       )}
 

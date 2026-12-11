@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Cable, Check, Cpu, FolderPlus, GitBranch, Info, Keyboard, Palette, Plug, RefreshCw, Server, ShieldCheck, Smartphone, Sparkles, Trash2, Wand2, X, Zap,
 } from "lucide-react";
-import type { CustomModel, CustomProvider } from "@/types";
+import type { CustomModel, CustomProvider, Settings } from "@/types";
 import { useStore } from "@/state/store";
 import { ACCENTS, PROVIDER_PRESETS } from "@/lib/config";
 import { McpSettings } from "@/components/McpSettings";
@@ -10,6 +10,11 @@ import { GitHubSettings } from "@/components/GitHubSettings";
 import { RemoteSettings } from "@/components/RemoteSettings";
 import { SkillsSettings } from "@/components/SkillsSettings";
 import { ModsSettings } from "@/components/ModsSettings";
+
+/** Themes designed around one accent pick it when chosen; the accent can still be changed below. */
+const PAIRED_ACCENT: Partial<Record<Settings["theme"], Settings["accent"]>> = { cream: "orange", nebula: "violet", solar: "amber" };
+/** Shown label, and the Electron accelerator main.js registers ("" = off). */
+const QUICK_KEYS: [string, string][] = [["Off", ""], ["Ctrl+Alt+Space", "Control+Alt+Space"], ["Ctrl+Shift+Space", "Control+Shift+Space"]];
 
 const SECTIONS = [
   { id: "general", label: "General", icon: ShieldCheck },
@@ -49,7 +54,7 @@ export function SettingsDialog() {
   const {
     settings, settingsOpen, settingsSection, setSettingsOpen, setSettingsSection, updateSettings,
     updateProvider, clearKey, removeCustomProvider, testProvider, info, toast, detectFreellm, loadModels,
-    updateStatus, checkUpdate, installUpdate, addTrustedFolder, removeTrustedFolder,
+    updateStatus, checkUpdate, installUpdate, addTrustedFolder, removeTrustedFolder, projects,
   } = useStore();
   const updateText =
     !updateStatus ? "Not checked yet."
@@ -278,6 +283,63 @@ export function SettingsDialog() {
                   checked={settings.showRightPanel}
                   onChange={(value) => void updateSettings({ showRightPanel: value })}
                 />
+                <Toggle
+                  label="Keep running in the tray"
+                  detail="Closing the window hides it in the system tray, so running turns and phone access keep going. Quit from the tray icon."
+                  checked={settings.closeToTray !== false}
+                  onChange={(value) => void updateSettings({ closeToTray: value })}
+                />
+                <div className="setting-row static">
+                  <span className="setting-copy">
+                    <span className="setting-label">Quick-ask shortcut</span>
+                    <span className="setting-detail">
+                      Brings G-Creation to the front with a new chat in your last project, from any app.
+                      {settings.quickAskTaken && " Another app already uses this shortcut, so pick a different one."}
+                    </span>
+                  </span>
+                  <div className="segmented">
+                    {QUICK_KEYS.map(([label, key]) => (
+                      <button key={label} className={(settings.quickAskKey ?? "") === key ? "active" : ""} onClick={() => void updateSettings({ quickAskKey: key })} type="button">
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <div className="setting-group">
+                <div className="setting-row static">
+                  <span className="setting-copy">
+                    <span className="setting-label">Check after each turn</span>
+                    <span className="setting-detail">
+                      A command per project, such as <code>npm test</code>. It runs when the agent finishes a turn that changed
+                      something. If it fails, the agent gets the error and one chance to fix it. Leave empty for no check.
+                    </span>
+                  </span>
+                </div>
+                {projects.map((project) => (
+                  <div className="setting-row static" key={project.id}>
+                    <span className="setting-copy">
+                      <span className="setting-detail" title={project.path}>{project.name}</span>
+                    </span>
+                    <input
+                      className="check-input mono"
+                      defaultValue={settings.checkCommands?.[project.path] ?? ""}
+                      placeholder="npm test"
+                      aria-label={`Check command for ${project.name}`}
+                      spellCheck={false}
+                      onBlur={(event) => {
+                        const value = event.target.value.trim();
+                        if (value === (settings.checkCommands?.[project.path] ?? "")) return;
+                        void updateSettings({ checkCommands: { ...settings.checkCommands, [project.path]: value } });
+                      }}
+                    />
+                  </div>
+                ))}
+                {!projects.length && (
+                  <div className="setting-row static">
+                    <span className="setting-detail">Open a project to set its check.</span>
+                  </div>
+                )}
               </div>
               <div className="setting-group">
                 <div className="setting-row static">
@@ -298,6 +360,33 @@ export function SettingsDialog() {
                       <span className="setting-detail mono">{dir}</span>
                     </span>
                     <button className="icon-btn tiny" onClick={() => void removeTrustedFolder(dir)} aria-label={`Stop trusting ${dir}`} title="Stop trusting" type="button">
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="setting-group">
+                <div className="setting-row static">
+                  <span className="setting-copy">
+                    <span className="setting-label">Allowed sites</span>
+                    <span className="setting-detail">
+                      The agent asks before it fetches a web page. Pages from these sites it fetches without asking. Add one with
+                      "Allow this site" on an approval card.
+                    </span>
+                  </span>
+                </div>
+                {(settings.allowedSites ?? []).map((host) => (
+                  <div className="setting-row static" key={host}>
+                    <span className="setting-copy">
+                      <span className="setting-detail mono">{host}</span>
+                    </span>
+                    <button
+                      className="icon-btn tiny"
+                      onClick={() => void updateSettings({ allowedSites: (settings.allowedSites ?? []).filter((entry) => entry !== host) })}
+                      aria-label={`Ask again before fetching from ${host}`}
+                      title="Ask again"
+                      type="button"
+                    >
                       <Trash2 size={13} />
                     </button>
                   </div>
@@ -328,11 +417,15 @@ export function SettingsDialog() {
               <div className="field">
                 <span className="field-label">Theme</span>
                 <div className="segmented">
-                  {(["system", "light", "cream", "dark"] as const).map((theme) => (
+                  {(["system", "light", "paper", "cream", "dark", "nebula", "solar"] as const).map((theme) => (
                     <button
                       key={theme}
                       className={settings.theme === theme ? "active" : ""}
-                      // Cream is designed around orange; the accent can still be changed below.
+                      onClick={() => {
+                        const accent = PAIRED_ACCENT[theme];
+                        void updateSettings(accent ? { theme, accent } : { theme });
+                      }}
+                      type="button"
                     >
                       {theme}
                     </button>

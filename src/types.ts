@@ -32,7 +32,6 @@ export type Settings = {
   density: "comfortable" | "compact";
   autoAccept: boolean;
   showRightPanel: boolean;
-  notificationSound: "none" | "finish" | "need-attention";
   provider: Provider;
   providerHasKey: boolean;
   /** Provider ids with an encrypted key already stored. */
@@ -47,8 +46,18 @@ export type Settings = {
   disabledSkills?: string[];
   /** Folders outside the project that the agent may also read and edit. */
   trustedFolders?: string[];
+  /** Hosts the agent may fetch pages from without asking. */
+  allowedSites?: string[];
   /** Ids of the mods that are on, in the order their styles apply. */
   mods?: string[];
+  /** Per project path: a command that checks the agent's work after each turn, e.g. "npm test". "" = none. */
+  checkCommands?: Record<string, string>;
+  /** Closing the window hides it in the tray instead of quitting. */
+  closeToTray?: boolean;
+  /** Global shortcut that brings the app up with a new chat, in Electron accelerator form; "" turns it off. */
+  quickAskKey?: string;
+  /** Read-only: another program already owns quickAskKey. */
+  quickAskTaken?: boolean;
 };
 
 export type Project = {
@@ -106,6 +115,8 @@ export type Session = {
   transcript: any[];
   todos: Todo[];
   model?: string;
+  /** How full the context was at the last turn, for the meter under the message box. */
+  context?: { tokens: number; budget: number; dropped: number; trimmed: number };
 };
 
 export type FileNode = {
@@ -225,6 +236,9 @@ export type McpServerState = McpServerConfig & {
   tools: McpTool[];
 };
 
+/** "site" allows a web fetch and every later one from the same host. */
+export type ApprovalDecision = "allow" | "always" | "site" | "deny";
+
 export type AgentEvent =
   | { type: "text"; delta: string }
   | { type: "reasoning"; delta: string }
@@ -282,6 +296,8 @@ export type Bridge = {
     close: () => Promise<void>;
     state: () => Promise<{ maximized: boolean }>;
     onState: (handler: (state: { maximized: boolean }) => void) => () => void;
+    /** The quick-ask shortcut was pressed in another app; the window is already in front. */
+    onQuickAsk: (handler: () => void) => () => void;
   };
   settings: {
     get: () => Promise<Settings>;
@@ -344,6 +360,8 @@ export type Bridge = {
     list: () => Promise<Mod[]>;
     /** The user's mods folder; the agent may always write there. */
     folder: () => Promise<string>;
+    /** Install from a zip the user picks, or from an https link to a zip or GitHub repository. */
+    install: (source?: { url?: string }) => Promise<{ ok: boolean; folder?: string; error?: string; canceled?: boolean }>;
     /** Called with the changed paths (relative to the mods folder) after edits settle. */
     onChange: (handler: (files: string[]) => void) => () => void;
   };
@@ -375,13 +393,16 @@ export type Bridge = {
     read: (path: string) => Promise<{ name: string; text: string; note?: string }>;
     image: (path: string) => Promise<{ name: string; dataUrl: string; note?: string }>;
     imageData: (dataUrl: string) => Promise<{ name: string; dataUrl: string; note?: string }>;
+    /** The full path of a dropped file; "" when it has none (e.g. dragged out of a browser). */
+    pathFor: (file: File) => string;
   };
   agent: {
     start: (payload: { sessionId: string; session: Session; settings: Settings; context?: string }) => Promise<{ ok: boolean }>;
     stop: (sessionId: string) => Promise<boolean>;
-    respond: (sessionId: string, id: string, decision: "allow" | "always" | "deny") => Promise<boolean>;
+    respond: (sessionId: string, id: string, decision: ApprovalDecision) => Promise<boolean>;
     checkpoints: (sessionId: string) => Promise<Checkpoint[]>;
-    revert: (payload: { sessionId: string; turnId: string; root: string }) => Promise<{ ok: boolean; restored: string[]; removed: string[]; skipped?: string[]; reason?: string }>;
+    /** `file`: undo only that file, as the checkpoint lists it. */
+    revert: (payload: { sessionId: string; turnId: string; root: string; file?: string }) => Promise<{ ok: boolean; restored: string[]; removed: string[]; skipped?: string[]; reason?: string }>;
     onEvent: (handler: (payload: { sessionId: string; event: AgentEvent }) => void) => () => void;
     onCheckpoints: (handler: (payload: { sessionId: string }) => void) => () => void;
   };
@@ -389,6 +410,10 @@ export type Bridge = {
     openExternal: (url: string) => Promise<void>;
     reveal: (path: string) => Promise<void>;
     run: (root: string, command: string) => Promise<{ ok: boolean; output: string; code: number | null }>;
+    /** Open a project file at a line (or a folder) in VS Code. */
+    openInEditor: (payload: { root: string; rel?: string; line?: number }) => Promise<boolean>;
+    /** Open Windows Terminal (or PowerShell) in a folder. */
+    openTerminal: (dir: string) => Promise<boolean>;
   };
 };
 

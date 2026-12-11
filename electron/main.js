@@ -1,4 +1,7 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, shell } from "electron";
+import {
+  app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, shell, Tray,
+} from "electron";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -20,6 +23,65 @@ let win = null;
 let remote = null;
 const running = new Map();
 const pendingApprovals = new Map();
+let tray = null;
+/** Set once the app is really quitting, so closing the window no longer just hides it. */
+let quitting = false;
+let quickAskTaken = false;
+const ICON = path.join(__dirname, "..", "build", "icon.png");
+
+function showWindow() {
+  if (!win) return createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+/** A tray icon while "Keep running in the tray" is on: the way back to a hidden window, and to quitting. */
+function updateTray() {
+  if (store.getState().settings.closeToTray === false) {
+    tray?.destroy();
+    tray = null;
+    return;
+  }
+  if (tray) return;
+  tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+  tray.setToolTip("G-Creation");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "Open G-Creation", click: showWindow },
+      { type: "separator" },
+      { label: "Quit G-Creation", click: () => app.quit() },
+    ]),
+  );
+  tray.on("click", showWindow);
+}
+
+/** The quick-ask shortcut: from any app, bring the window up with a new chat. */
+function registerQuickAsk() {
+  globalShortcut.unregisterAll();
+  quickAskTaken = false;
+  const key = store.getState().settings.quickAskKey;
+  if (!key) return;
+  try {
+    // false: another program already owns this shortcut.
+    quickAskTaken = !globalShortcut.register(key, () => {
+      showWindow();
+      win?.webContents.send("app:quickAsk");
+    });
+  } catch {
+    quickAskTaken = true;
+  }
+}
+
+/** The taskbar button: a moving bar while an agent works, a full yellow one while it waits for approval. */
+function updateTaskbar() {
+  if (!win) return;
+  if (pendingApprovals.size) {
+    win.setProgressBar(1, { mode: "paused" });
+    if (!win.isFocused()) win.flashFrame(true);
+  } else if (running.size) win.setProgressBar(2, { mode: "indeterminate" });
+  else win.setProgressBar(-1);
+}
 
 /** Checkpoints live outside the project so a turn never dirties the user's repo. */
 function checkpointsRoot() {
@@ -62,6 +124,7 @@ function publicSettings() {
     providerHasKey: !!s.provider.apiKeyEnc,
     // Ids whose keys are already stored, so the UI can show what is remembered.
     providerKeyIds: Object.keys(providerKeys || {}).filter((id) => !!providerKeys[id]),
+    quickAskTaken,
   };
 }
 
@@ -74,7 +137,7 @@ function createWindow() {
     show: false,
     frame: false,
     // The window paints this before the interface loads; match the saved theme so a light theme doesn't flash dark.
-    backgroundColor: { cream: "#f6eedf", light: "#f6f5f1" }[store.getState().settings.theme] || "#0b0d10",
+    backgroundColor: { cream: "#f6eedf", light: "#f6f5f1", paper: "#f4f5f7", nebula: "#0a0817", solar: "#17120c" }[store.getState().settings.theme] || "#0b0d10",
     icon: path.join(__dirname, "..", "build", "icon.png"),
     titleBarStyle: "hidden",
     trafficLightPosition: { x: 14, y: 12 },
@@ -108,6 +171,23 @@ function createWindow() {
   win.on("closed", () => {
     win = null;
   });
+  // Closing hides the window to the tray, so running turns and phone access keep going.
+  win.on("close", (event) => {
+    // An update set to install "when I close G-Creation" needs a real quit.
+    if (quitting || store.getState().settings.closeToTray === false || updates?.waitingForQuit()) return;
+    event.preventDefault();
+    win.hide();
+    updateTray();
+    if (!store.getState().settings.trayHintShown && Notification.isSupported()) {
+      new Notification({ title: "G-Creation is still running", body: "Open it again from the tray icon, or quit it there." }).show();
+      store.setSettings({ trayHintShown: true });
+    }
+  });
+  // Windows is shutting down or signing out: a hidden window must not hold that up.
+  win.on("query-session-end", () => {
+    quitting = true;
+  });
+  win.on("focus", () => win?.flashFrame(false));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: "deny" };
@@ -165,12 +245,18 @@ function serveMods() {
   mods.watch(modsDir(), (files) => win?.webContents.send("mods:changed", files));
 }
 
+// One copy at a time: a second would write the same settings and session files. Starting it again shows this one.
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on("second-instance", () => showWindow());
+
 app.whenReady().then(() => {
   store.load();
   tools.setTrustedFolders(agentFolders(store.getState().settings.trustedFolders));
   serveMods();
   remote = createRemote();
   createWindow();
+  updateTray();
+  registerQuickAsk();
   void mcp.startAll();
   setupUpdates();
   const remoteSettings = store.getState().settings.remote;
@@ -185,7 +271,10 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
+app.on("will-quit", () => globalShortcut.unregisterAll());
+
 app.on("before-quit", () => {
+  quitting = true;
   store.flush();
   mcp.killAll();
   tools.killBackground();
@@ -272,8 +361,10 @@ ipcMain.handle("settings:get", () => publicSettings());
 
 ipcMain.handle("settings:set", (_event, patch) => {
   // Trusted folders change only through the folder picker below, never through a plain patch.
-  const { trustedFolders: _ignored, ...rest } = patch || {};
+  const { trustedFolders: _ignored, quickAskTaken: _readOnly, ...rest } = patch || {};
   store.setSettings(rest);
+  if ("closeToTray" in rest) updateTray();
+  if ("quickAskKey" in rest) registerQuickAsk();
   return publicSettings();
 });
 
@@ -287,6 +378,32 @@ function setTrusted(list) {
 
 ipcMain.handle("mods:list", () => mods.scan({ builtinDir: builtinModsDir(), userDir: modsDir() }));
 ipcMain.handle("mods:folder", () => modsDir());
+
+/** Install a mod from a zip the user picks, or from an https link they paste. It stays off until they turn it on. */
+ipcMain.handle("mods:install", async (_event, source) => {
+  let zipFile = "";
+  let downloaded = "";
+  try {
+    if (source?.url) {
+      downloaded = path.join(app.getPath("temp"), `g-creation-mod-${Date.now()}.zip`);
+      await mods.downloadZip(source.url, downloaded);
+      zipFile = downloaded;
+    } else {
+      const picked = await dialog.showOpenDialog(win, {
+        title: "Install a mod",
+        filters: [{ name: "Mod (.zip)", extensions: ["zip"] }],
+        properties: ["openFile"],
+      });
+      if (picked.canceled || !picked.filePaths[0]) return { ok: false, canceled: true };
+      zipFile = picked.filePaths[0];
+    }
+    return { ok: true, folder: await mods.installZip(zipFile, modsDir()) };
+  } catch (error) {
+    return { ok: false, error: error?.message || String(error) };
+  } finally {
+    if (downloaded) fs.rmSync(downloaded, { force: true });
+  }
+});
 
 /** The user picks a folder on this PC; the agent may then work there too. */
 ipcMain.handle("settings:addTrustedFolder", async () => {
@@ -325,8 +442,9 @@ ipcMain.handle("settings:removeCustomProvider", (_event, id) => {
   const settings = store.getState().settings;
   const target = String(id || "");
   const keys = { ...(settings.providerKeys || {}) };
-  // Drop the provider's remembered key too, so no secret outlives the entry.
-  delete keys[target];
+  // Drop the provider's remembered key too, so no secret outlives the entry. Blanked, not deleted:
+  // settings are deep-merged, and a key missing from the patch would keep its old value.
+  keys[target] = "";
   const patch = {
     customProviders: (settings.customProviders || []).filter((item) => item.id !== target),
     providerKeys: keys,
@@ -342,7 +460,7 @@ ipcMain.handle("settings:clearKey", () => {
   const settings = store.getState().settings;
   const current = settings.provider || {};
   const keys = { ...(settings.providerKeys || {}) };
-  if (current.id) delete keys[current.id];
+  if (current.id) keys[current.id] = ""; // blanked, not deleted: see removeCustomProvider
   store.setSettings({ provider: { ...current, apiKeyEnc: "" }, providerKeys: keys });
   return publicSettings();
 });
@@ -367,9 +485,17 @@ function listProviderModels(data, baseUrl) {
   return (Array.isArray(data?.data) ? data.data : []).map((model) => model?.id).filter((id) => typeof id === "string" && id);
 }
 
+const cleanUrl = (url) => String(url || "").trim().replace(/\/+$/, "");
+
+/** The saved key, but only for the saved provider's own URL: testing another URL must not send it this key. */
+function savedKeyFor(baseUrl) {
+  const stored = store.getState().settings.provider || {};
+  return cleanUrl(stored.baseUrl) && cleanUrl(stored.baseUrl) === cleanUrl(baseUrl) ? decrypt(stored.apiKeyEnc || "") : "";
+}
+
 ipcMain.handle("settings:testProvider", async (_event, provider) => {
-  const baseUrl = (provider.baseUrl || "").replace(/\/+$/, "");
-  const key = provider.apiKey || decrypt(store.getState().settings.provider?.apiKeyEnc || "");
+  const baseUrl = cleanUrl(provider.baseUrl);
+  const key = provider.apiKey || savedKeyFor(baseUrl);
   if (!baseUrl) return { ok: false, message: "Add a base URL first." };
   try {
     const controller = new AbortController();
@@ -421,8 +547,8 @@ ipcMain.handle("freellm:detect", async () => {
 });
 
 ipcMain.handle("provider:models", async (_event, payload) => {
-  const baseUrl = String(payload?.baseUrl || "").trim().replace(/\/+$/, "");
-  const key = payload?.apiKey || decrypt(store.getState().settings.provider?.apiKeyEnc || "");
+  const baseUrl = cleanUrl(payload?.baseUrl);
+  const key = payload?.apiKey || savedKeyFor(baseUrl);
   if (!baseUrl) return { ok: false, message: "Add a base URL first.", models: [] };
   try {
     const res = await fetch(`${baseUrl}/models`, {
@@ -619,6 +745,36 @@ ipcMain.handle("shell:openExternal", (_event, url) => {
 
 ipcMain.handle("shell:reveal", (_event, target) => shell.showItemInFolder(target));
 
+/** Open a file (at a line) or folder in VS Code, through its vscode:// link: no shell, so no quoting of the path. */
+async function openInEditor(full, line) {
+  if (!fs.existsSync(full)) return false;
+  const parts = full.replace(/\\/g, "/").split("/").filter(Boolean);
+  const encoded = parts.map((part, index) => (index === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part))).join("/");
+  const at = fs.statSync(full).isFile() ? `:${Math.max(1, Math.floor(Number(line)) || 1)}` : "";
+  return shell.openExternal(`vscode://file/${encoded}${at}`).then(() => true, () => false);
+}
+
+/** A terminal in a folder: Windows Terminal when installed, else PowerShell in its own window. */
+async function openTerminal(dir) {
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return false;
+  const start = (command, args) =>
+    new Promise((resolve) => {
+      const child = spawn(command, args, { cwd: dir, detached: true, stdio: "ignore" });
+      child.once("error", () => resolve(false));
+      child.once("spawn", () => {
+        child.unref();
+        resolve(true);
+      });
+    });
+  // Windows Terminal reads ";" in its arguments as "start another command", even inside a path.
+  return (await start("wt.exe", ["-d", dir.replace(/;/g, "\\;")])) || start("powershell.exe", ["-NoExit"]);
+}
+
+ipcMain.handle("shell:openInEditor", (_event, { root, rel, line } = {}) =>
+  root ? openInEditor(path.resolve(String(root), String(rel || ".")), line) : false,
+);
+ipcMain.handle("shell:openTerminal", (_event, dir) => (dir ? openTerminal(path.resolve(String(dir))) : false));
+
 // Right-clicking a file in the tree or an open tab asks for its own menu, with
 // actions the generic copy/paste menu cannot offer.
 const MAX_CLIPBOARD_BYTES = 5 * 1024 * 1024;
@@ -642,6 +798,8 @@ ipcMain.handle("menu:file", (_event, payload = {}) => {
   Menu.buildFromTemplate([
     { label: "Copy path", click: () => clipboard.writeText(target) },
     { label: "Reveal in Explorer", click: () => shell.showItemInFolder(target) },
+    { label: "Open in VS Code", click: () => void openInEditor(target, 1) },
+    { label: "Open terminal here", click: () => void openTerminal(isDir ? target : path.dirname(target)) },
     { type: "separator" },
     {
       label: copyable ? "Copy contents" : "Copy contents (not for folders or files over 5 MB)",
@@ -658,7 +816,7 @@ ipcMain.handle("menu:file", (_event, payload = {}) => {
 
 ipcMain.handle("shell:run", async (_event, root, command) => {
   try {
-    const res = await tools.runCommand(root, command, 120_000);
+    const res = await tools.runCommand(root, command, { timeoutMs: 120_000 });
     return { ok: res.ok, output: res.output, code: res.code };
   } catch (error) {
     return { ok: false, output: error?.message || String(error), code: null };
@@ -773,10 +931,23 @@ ipcMain.handle("skills:remove", (_event, payload = {}) => {
 
 /* -------------------------------- agent -------------------------------- */
 
+/** Tell the user, while the window is in the background, that a turn is done or waits for their approval. */
+function notifyAway(session, event) {
+  const waiting = event.type === "tool" && event.phase === "awaiting";
+  if ((!waiting && event.type !== "finished") || !win || win.isFocused() || !Notification.isSupported()) return;
+  const note = new Notification({
+    title: session?.title || "G-Creation",
+    body: waiting ? "The agent is waiting for your approval." : "The agent has finished.",
+  });
+  note.on("click", showWindow);
+  note.show();
+}
+
 function startAgentRun({ sessionId, session, settings, context, origin = "desktop" }) {
   if (running.has(sessionId)) stopAgentRun(sessionId);
   const controller = new AbortController();
   running.set(sessionId, controller);
+  updateTaskbar();
 
   const emit = (event) => {
     // A newer run owns this session now; an old one winding down must not write into it.
@@ -784,19 +955,34 @@ function startAgentRun({ sessionId, session, settings, context, origin = "deskto
     // Phones subscribed to the remote server always see live events.
     remote?.broadcast({ kind: "event", sessionId, event });
     if (origin === "remote") remote?.handleEvent(sessionId, event);
-    else win?.webContents.send("agent:event", { sessionId, event });
+    else {
+      win?.webContents.send("agent:event", { sessionId, event });
+      notifyAway(session, event);
+    }
   };
 
-  const approve = ({ id }) =>
+  const approve = ({ id, name, args }) =>
     new Promise((resolve) => {
       const key = approvalKey(sessionId, id);
       const entry = { sessionId, resolve };
       pendingApprovals.set(key, entry);
+      updateTaskbar();
       setTimeout(() => {
         if (pendingApprovals.get(key) !== entry) return;
         pendingApprovals.delete(key);
+        updateTaskbar();
         resolve("deny");
       }, 5 * 60_000);
+    }).then((decision) => {
+      if (decision !== "site") return decision;
+      // "Allow this site": this fetch now, and later fetches from the same host without asking.
+      const host = name === "web_fetch" ? tools.webHost(args?.url) : "";
+      if (host) {
+        const sites = [...new Set([...(store.getState().settings.allowedSites || []), host])];
+        store.setSettings({ allowedSites: sites });
+        liveSettings.allowedSites = sites;
+      }
+      return "allow";
     });
 
   const liveSession = { ...session, transcript: [...(session.transcript || [])] };
@@ -808,6 +994,8 @@ function startAgentRun({ sessionId, session, settings, context, origin = "deskto
   const stored = store.getState().settings.provider || {};
   const liveSettings = {
     ...settings,
+    // The saved list, not the window's copy: a site allowed during an earlier turn may not have reached it.
+    allowedSites: store.getState().settings.allowedSites || [],
     provider: {
       ...stored,
       ...(settings.provider || {}),
@@ -815,6 +1003,12 @@ function startAgentRun({ sessionId, session, settings, context, origin = "deskto
     },
   };
 
+  const root = liveSession.projectPath;
+  // Undo also covers what the agent's commands change: one snapshot, right before its first approved command.
+  // Not at the turn's start, so files you edit while it only thinks, reads or writes are not caught up in the turn.
+  // shortcut: edits made while a command runs are still recorded; a snapshot around each command would cost a git scan each.
+  let snapshot = null;
+  const beforeCommand = () => (snapshot ||= tools.gitSnapshot(root).catch(() => null));
   runAgent({
     session: liveSession,
     settings: liveSettings,
@@ -838,11 +1032,15 @@ function startAgentRun({ sessionId, session, settings, context, origin = "deskto
         }),
     },
     signal: controller.signal,
+    beforeCommand,
     onTranscript: (transcript) => emit({ type: "transcript", transcript }),
   })
     .catch((error) => emit({ type: "error", message: error?.message || String(error) }))
-    .finally(() => {
+    .finally(async () => {
+      const before = await snapshot;
+      if (before) await tools.recordGitChanges(root, turnDir, before, await tools.gitSnapshot(root).catch(() => null)).catch(() => {});
       if (running.get(sessionId) === controller) running.delete(sessionId);
+      updateTaskbar();
       emit({ type: "finished" });
       win?.webContents.send("agent:checkpoints", { sessionId });
     });
@@ -859,6 +1057,7 @@ function stopAgentRun(sessionId) {
     pendingApprovals.delete(key);
     entry.resolve("deny");
   }
+  updateTaskbar();
   return true;
 }
 
@@ -879,6 +1078,7 @@ function answerApproval(sessionId, id, decision) {
   const entry = pendingApprovals.get(key);
   if (!entry) return false;
   pendingApprovals.delete(key);
+  updateTaskbar();
   entry.resolve(decision);
   return true;
 }
@@ -907,21 +1107,27 @@ ipcMain.handle("agent:checkpoints", (_event, sessionId) => {
     return [];
   }
   return entries
-    .map((entry) => {
-      let files = [];
-      try {
-        const manifest = JSON.parse(fs.readFileSync(path.join(dir, entry.name, "manifest.json"), "utf8"));
-        if (Array.isArray(manifest)) files = manifest.map((item) => ({ path: item.path, created: !!item.created }));
-      } catch {}
-      return { turnId: entry.name, at: Number(entry.name) || 0, files };
-    })
+    .map((entry) => ({ turnId: entry.name, at: Number(entry.name) || 0, files: tools.turnFiles(path.join(dir, entry.name)) }))
     .filter((turn) => turn.files.length)
     .sort((a, b) => b.at - a.at);
 });
 
-ipcMain.handle("agent:revert", (_event, { sessionId, turnId, root }) => {
+ipcMain.handle("agent:revert", async (_event, { sessionId, turnId, root, file }) => {
   const dir = checkpointDir(sessionId, turnId);
-  const result = tools.revertCheckpoint(root, dir);
+  // Files the agent wrote first, then what its commands changed; a file in both comes back the same either way.
+  // `file` undoes just that one, as the checkpoint list names it.
+  const only = typeof file === "string" && file ? file : undefined;
+  const written = tools.revertCheckpoint(root, dir, only);
+  const commands = await tools.revertGitChanges(dir, only);
+  const result =
+    written.ok || commands.ok
+      ? {
+          ok: true,
+          restored: [...new Set([...(written.restored || []), ...commands.restored])],
+          removed: [...new Set([...(written.removed || []), ...commands.removed])],
+          skipped: written.skipped || [],
+        }
+      : { ...written, reason: commands.reason || written.reason };
   if (result.ok) win?.webContents.send("agent:checkpoints", { sessionId });
   return result;
 });
@@ -931,6 +1137,8 @@ ipcMain.handle("agent:revert", (_event, { sessionId, turnId, root }) => {
 function createRemote() {
   return new RemoteServer({
     version: () => app.getVersion(),
+    savedDevices: () => store.getDevices(),
+    saveDevices: (devices) => store.setDevices(devices),
     settings: () => store.getState().settings,
     projects: () => store.getState().projects,
     sessions: () => store.getState().sessions,
@@ -1063,20 +1271,6 @@ ipcMain.handle("github:project", async (_event, root) => {
 });
 
 ipcMain.handle("github:sync", async (_event, payload = {}) => {
-ipcMain.handle("notifications:show", async (_event, title, body) => {
-  if (!win) return { ok: false, message: "No window" };
-  try {
-    const result = await dialog.showMessageBox(win, {
-      type: "info",
-      title: title || "G-Creation",
-      message: body || "",
-      buttons: ["OK"]
-    });
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, message: error?.message || String(error) };
-  }
-});
   const token = githubToken();
   try {
     const result = await github.sync(payload.root, payload.action, token);
